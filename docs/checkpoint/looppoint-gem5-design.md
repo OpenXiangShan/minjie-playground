@@ -55,22 +55,32 @@ checkpoint tracker.
   privilege mode. This matches user-only workloads when ranges are accurate,
   but is not equivalent to gem5's explicit `inUserMode()` test for mixed-mode
   system workloads.
-- User/application and marker ranges are explicit. Synchronization/runtime
-  ranges must be supplied as exclusions; the pipeline rejects an empty exclusion
-  list for multithread sampling.
+- User/application and marker ranges are explicit. Known synchronization/runtime
+  ranges may be supplied as extra exclusions; automatic filtering is limited to
+  conservative dynamically observed spin-loop candidates.
 - Per-hart instruction accounting is retained. Basic-block features are keyed
   by `(hart, block-ending control PC)` and count block executions, matching the
   shape of gem5's local BBV. A global BBV and BB instruction-length map are also
   emitted for gem5-analysis parity and diagnostics.
-- Region size is the global sum of valid, non-excluded instruction work. A
-  region closes at a direct backward control instruction's own PC after the
-  work threshold is met, after the next executed PC confirms the branch took
-  its backward target. The marker remains the branch's own PC. This is an
-  approximation of gem5's backward-branch marker semantics, not the paper's
-  DCFG-derived work-unit construction. The QEMU plugin confirms direction from
-  sequential pre-instruction callbacks, rather than gem5's committed-instruction
-  probe; exception/interrupt transitions between the branch and next callback
-  are conservatively not classified as taken markers.
+- A discovery pass records taken backward edges, their loop-header targets,
+  per-iteration work and coarse load/atomic/compute/side-effect categories.
+  Repeated edges with compute evidence are selected; work spread is reported
+  but is not thresholded by a new universal cutoff. A second pass
+  uses only selected loop markers. Normal regions start and end at selected
+  loop headers after global effective work reaches the interval threshold; a
+  final partial region may end at workload exit. Discovery and final profile
+  must reproduce the selected markers' per-hart `(PC,count)` sequences. This is
+  dynamic loop-candidate selection, not a static
+  DCFG natural-loop proof. QEMU confirms direction from sequential
+  pre-instruction callbacks rather than gem5's committed-instruction probe.
+  The selected marker set must match between discovery and final profile.
+- Candidate spin loops are conservatively identified as repeated loops with
+  load/atomic activity but no recognized compute or non-atomic side effect.
+  Their dynamically observed body PCs are excluded from effective work and
+  filtered BBVs during the selected pass. Raw work and BBVs remain in the
+  profile for audit. This heuristic is not equivalent to PinPlay's
+  synchronization-library-aware filtering; explicit address exclusions remain
+  available.
 - Marker counts used for checkpoint targets are global per-PC occurrence counts
   across both harts, matching gem5's shared `PcCountTrackerManager`. The hart
   that observed a boundary is retained only as diagnostic provenance.
@@ -80,8 +90,10 @@ checkpoint tracker.
   sidecar count to use the same convention.
 - A profile is eligible for clustering only if QEMU exits naturally, the guest
   reports `HIT GOOD TRAP`, and the JSONL footer's region/work totals match
-  parsed records. A watchdog-terminated or guest-failed profile is an error,
-  not a smaller valid application profile.
+  parsed records. The footer separately reports pre-region, total raw, and
+  filtered work so coverage and filtering loss are measurable. A
+  watchdog-terminated or guest-failed profile is an error, not a smaller valid
+  application profile.
 
 ### Clustering and Metadata
 
@@ -142,7 +154,9 @@ items this port changes. The 2026-11-14 `lu_ncb` trial remains partial evidence:
 six GCPTs, and one representative that re-entered user code but did not finish
 the benchmark.
 
-## Verification Run: 2026-11-14
+## Verification Runs
+
+### 2026-11-14 Baseline
 
 - QEMU build passed:
   `ninja -C /nfs/home/zhengzhongqiang/WorkL3Prefetch/qemu-build-looppoint -j8 qemu-system-riscv64 contrib/plugins/liblooppoint.so`.
@@ -170,3 +184,33 @@ the benchmark.
 - XiangShan EMU restore, W/S/E measurement, full-workload weighted performance
   error, and the full HPCA 2022 DCFG/PinPlay methodology remain unverified or
   unimplemented.
+
+### 2026-11-15 Dynamic Loop Frontend
+
+- QEMU rebuild passed after adding dynamic loop events, selected-marker input,
+  loop-body PC accounting, raw/filtered BBVs, and work-PC exclusions.
+- QEMU core tests: 13/13 passed, including selected-loop gating, taken-edge
+  header boundaries, per-iteration work classification, and preserving raw
+  work/BBV while excluding filtered work/features.
+- Minjie Python tests: 25/25 passed, including repeated-loop selection,
+  discovery/final marker-set and per-hart PC/count sequence validation,
+  spin-loop candidate detection, body-PC exclusions, and two-pass orchestration.
+- The two-pass QEMU lock fixture selected owner branch `0x8100009e` at header
+  `0x81000096`; it classified waiter atomic-spin branch `0x810000b6` and body
+  PCs `0x810000ae`, `0x810000b0`, `0x810000b2`, `0x810000b6` for filtering.
+  In the selected profile, the first/last region boundaries were the worker
+  loop header boundaries (the final region was a workload-exit partial), 1000
+  regions were emitted, effective work was 1,003,759, raw
+  region work was 1,455,388, pre-region work was 794, and 451,629 instructions
+  were excluded from effective work. The discovery/final selected marker sets
+  matched exactly by per-hart `(PC,count)` sequence. Raw BBV and filtered BBV
+  were both retained. This demonstrates the pipeline mechanism on a fixture, not
+  general spin-loop classification accuracy.
+- The dual-hart GCPT restore smoke also passed after these frontend changes,
+  including not-taken marker rejection and shared-lock continuation. Evidence:
+  `looppoint-experiments/20261115-looppoint-final-gate/result.json`.
+- No SimPoint executable was available, so clustering and representative
+  weights were not run on this two-pass profile. DCFG natural-loop proof,
+  PinPlay-equivalent deterministic replay/equal-progress control, dynamic task
+  scheduler support, EMU W/S/E measurement, and weighted performance error
+  remain unverified.

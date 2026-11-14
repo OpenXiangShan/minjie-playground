@@ -18,6 +18,152 @@ def read_regions(path):
     return rows
 
 
+def classify_spin_loop_candidates(loop_trace_path):
+    """Return conservative branch-PC candidates: load-only repeated loops."""
+    candidates = set()
+    with Path(loop_trace_path).open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if ((event.get("has_load") or event.get("has_atomic")) and
+                    not event.get("has_compute") and
+                    not event.get("has_side_effect")):
+                candidates.add(_pc(event["branch_pc"]))
+    return candidates
+
+
+def select_stable_worker_loops(loop_trace_path, loop_body_path=None, *,
+                               min_iterations=2):
+    """Select repeated dynamic backedges with compute evidence.
+
+    Work spread is reported, not thresholded: LoopPoint does not prescribe a
+    universal variance cutoff, and variable loop bodies can be legitimate.
+    This remains a dynamic candidate finder, not a static DCFG loop proof.
+    """
+    groups = {}
+    with Path(loop_trace_path).open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            key = (int(event["hart"]), _pc(event["header_pc"]),
+                   _pc(event["branch_pc"]))
+            groups.setdefault(key, []).append(event)
+
+    selected = set()
+    spin_candidates = set()
+    records = []
+    for (hart, header_pc, branch_pc), events in sorted(groups.items()):
+        iterations = [int(event.get("iteration_work", 0)) for event in events
+                      if int(event.get("iteration_work", 0)) > 0]
+        if not iterations:
+            continue
+        mean_work = sum(iterations) / len(iterations)
+        spread = (max(iterations) - min(iterations)) / mean_work if mean_work else math.inf
+        measured_events = [event for event in events
+                           if int(event.get("iteration_work", 0)) > 0]
+        compute_fraction = sum(bool(event.get("has_compute")) for event in measured_events) / len(measured_events)
+        spin_candidate = bool(measured_events) and all(
+            (event.get("has_load") or event.get("has_atomic")) and
+            not event.get("has_compute") and
+            not event.get("has_side_effect") for event in measured_events)
+        if spin_candidate:
+            spin_candidates.add(branch_pc)
+        stable = (len(iterations) >= min_iterations and
+                  compute_fraction > 0 and
+                  not spin_candidate)
+        if stable:
+            selected.add(branch_pc)
+        records.append({"hart": hart, "header_pc": header_pc,
+                        "branch_pc": branch_pc, "samples": len(iterations),
+                        "mean_iteration_work": mean_work,
+                        "relative_work_spread": spread,
+                        "compute_fraction": compute_fraction,
+                        "spin_candidate": spin_candidate,
+                        "selected": stable})
+    if not selected:
+        raise ValueError("no stable worker-loop marker found in discovery profile")
+    spin_excluded_pcs = set()
+    if loop_body_path is not None:
+        with Path(loop_body_path).open(encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                body = json.loads(line)
+                if _pc(body["branch_pc"]) in spin_candidates:
+                    spin_excluded_pcs.update(_pc(pc) for pc in body["pcs"])
+    return selected, {"minimum_iterations": min_iterations,
+                      "work_spread_is_diagnostic_only": True,
+                      "selection_rule": "repeated taken edge with compute evidence; spin candidates excluded",
+                      "selected_branch_pcs": sorted(selected),
+                      "spin_loop_candidates": sorted(spin_candidates),
+                      "spin_excluded_pcs": sorted(spin_excluded_pcs),
+                      "selected_count": len(selected), "loops": records}
+
+
+def validate_loop_replay(discovery_markers, replay_markers,
+                         discovery_trace=None, replay_trace=None):
+    discovery = set(discovery_markers)
+    replay = set(replay_markers)
+    if discovery != replay:
+        raise ValueError(
+            "selected-loop replay changed marker set: discovery=%s replay=%s" %
+            (sorted(discovery), sorted(replay)))
+    if discovery_trace is not None and replay_trace is not None:
+        def signature(path):
+            result = {}
+            with Path(path).open(encoding="utf-8") as handle:
+                for line in handle:
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    branch_pc = _pc(event["branch_pc"])
+                    if branch_pc in discovery:
+                        result.setdefault(branch_pc, []).append(
+                            (int(event["hart"]), _pc(event["header_pc"]),
+                             int(event["branch_count"])))
+            return result
+        if signature(discovery_trace) != signature(replay_trace):
+            raise ValueError("selected-loop PC/count sequence changed on replay")
+    return True
+
+
+def filter_spin_loop_features(regions, candidate_branch_pcs):
+    """Filter loop-backedge BBV coordinates while retaining raw input rows."""
+    filtered = []
+    removed_features = 0
+    removed_counts = 0
+    filtered_work = [0, 0]
+    raw_work = [0, 0]
+    for row in regions:
+        copy = dict(row)
+        raw_bbv = row.get("raw_bbv", row.get("bbv", {}))
+        qemu_filtered_bbv = row.get("bbv", {})
+        for hart in range(2):
+            filtered_work[hart] += int(row["work"][hart])
+            raw_work[hart] += int(row.get("raw_work", row["work"])[hart])
+        copy["raw_bbv"] = raw_bbv
+        copy["bbv"] = {}
+        for feature, count in qemu_filtered_bbv.items():
+            end_pc = feature.rsplit(":", 1)[-1]
+            if end_pc in candidate_branch_pcs:
+                continue
+            else:
+                copy["bbv"][feature] = count
+        removed_features += len(set(raw_bbv) - set(copy["bbv"]))
+        removed_counts += sum(int(count) for feature, count in raw_bbv.items()
+                              if feature not in copy["bbv"])
+        filtered.append(copy)
+    return filtered, {"candidate_branch_pcs": sorted(candidate_branch_pcs),
+                      "removed_features": removed_features,
+                      "removed_bbv_executions": removed_counts,
+                      "raw_work": raw_work,
+                      "filtered_work": filtered_work,
+                      "excluded_work": [raw_work[i] - filtered_work[i]
+                                        for i in range(2)]}
+
+
 def validate_complete_profile(path):
     records = []
     with Path(path).open(encoding="utf-8") as handle:
@@ -34,8 +180,21 @@ def validate_complete_profile(path):
         raise ValueError("profile footer region count does not match region records")
     work = sum(sum(int(count) for count in row.get("work", []))
                for row in regions)
+    raw_work = sum(sum(int(count) for count in row.get("raw_work", row.get("work", [])))
+                   for row in regions)
+    for row in regions:
+        filtered = [int(x) for x in row.get("work", [])]
+        raw = [int(x) for x in row.get("raw_work", row.get("work", []))]
+        if len(filtered) != len(raw) or any(r < f for r, f in zip(raw, filtered)):
+            raise ValueError("profile raw work must cover filtered work")
     if int(footer.get("work", -1)) != work:
         raise ValueError("profile footer work total does not match region records")
+    if int(footer.get("raw_work", raw_work)) != raw_work:
+        raise ValueError("profile footer raw work total does not match region records")
+    pre_region_work = int(footer.get("pre_region_work", 0))
+    post_region_work = int(footer.get("post_region_work", 0))
+    if int(footer.get("total_work", raw_work + pre_region_work + post_region_work)) != raw_work + pre_region_work + post_region_work:
+        raise ValueError("profile total work does not match raw region, pre-region, and post-region work")
     if not regions:
         raise ValueError("LoopPoint profiling produced no complete regions")
     return regions
@@ -106,9 +265,14 @@ def _marker(row, edge):
     kind = marker.get("kind", "pc")
     if kind not in ("pc", "taken"):
         raise ValueError(f"region {row.get('index')} has unsupported marker kind {kind}")
-    return {"source_hart": hart, "pc": _pc(marker["pc"]),
-            "count": _count(marker["count"]),
-            "kind": kind}
+    result = {"source_hart": hart, "pc": _pc(marker["pc"]),
+              "count": _count(marker["count"]), "kind": kind}
+    if kind == "taken":
+        if not {"branch_pc", "branch_count"} <= marker.keys():
+            raise ValueError(f"region {row.get('index')} is missing branch provenance")
+        result["branch_pc"] = _pc(marker["branch_pc"])
+        result["branch_count"] = _count(marker["branch_count"])
+    return result
 
 
 def build_looppoint_metadata(profiles, simpoints_path, weights_path):
@@ -191,7 +355,10 @@ def write_metadata(profile_path, simpoints_path, weights_path, json_output,
                                    key=lambda pair: pair[1]["profile_index"]):
             warmup = item.get("warmup")
             w = warmup["start"] if warmup else item["simulation"]["start"]
-            print("\t".join([region, w["pc"], w["count"], w["kind"]]),
+            pc = w.get("branch_pc", w["pc"]) if w["kind"] == "taken" else w["pc"]
+            count = (w.get("branch_count", w["count"])
+                     if w["kind"] == "taken" else w["count"])
+            print("\t".join([region, pc, count, w["kind"]]),
                   file=handle)
     return metadata
 
@@ -199,6 +366,7 @@ def write_metadata(profile_path, simpoints_path, weights_path, json_output,
 def build_profile_report(profile_path, metadata, excludes=()):
     rows = read_regions(profile_path)
     per_hart_work = [0, 0]
+    raw_per_hart_work = [0, 0]
     for row in rows:
         if len(row.get("work", [])) != 2:
             raise ValueError("each profile region requires two per-hart work counts")
@@ -207,6 +375,7 @@ def build_profile_report(profile_path, metadata, excludes=()):
             if count < 0:
                 raise ValueError("per-hart work counts must be non-negative")
             per_hart_work[hart] += count
+            raw_per_hart_work[hart] += int(row.get("raw_work", row["work"])[hart])
     representatives = []
     for region, item in sorted(metadata.items(),
                                key=lambda pair: pair[1]["profile_index"]):
@@ -217,9 +386,24 @@ def build_profile_report(profile_path, metadata, excludes=()):
             "weight": item["cluster_weight"],
             "multiplier": item["multiplier"],
         })
+    records = [json.loads(line) for line in Path(profile_path).read_text(
+        encoding="utf-8").splitlines() if line.strip()]
+    footer = next((record for record in reversed(records)
+                   if record.get("type") == "complete"), {})
+    total_work = int(footer.get("total_work", sum(raw_per_hart_work)))
+    pre_region_work = int(footer.get("pre_region_work", 0))
+    post_region_work = int(footer.get("post_region_work", 0))
     return {
         "profile_region_count": len(rows),
         "per_hart_work": per_hart_work,
+        "raw_per_hart_work": raw_per_hart_work,
+        "excluded_per_hart_work": [raw_per_hart_work[i] - per_hart_work[i]
+                                    for i in range(2)],
+        "pre_region_work": pre_region_work,
+        "post_region_work": post_region_work,
+        "total_work": total_work,
+        "raw_profile_coverage": (sum(raw_per_hart_work) / total_work
+                                 if total_work else 0.0),
         "excluded_synchronization_ranges": list(excludes),
         "representatives": representatives,
     }

@@ -18,16 +18,38 @@ class LoopPointCommandTests(unittest.TestCase):
             plugin_arg=cmd[cmd.index('-plugin')+1]
             self.assertIn('app-begin=0x1000',plugin_arg)
             self.assertIn('exclude=0x1180:0x1190',plugin_arg)
+            markers = Path(td) / 'selected-loops.txt'
+            markers.write_text('0x108\n')
+            selected = build_profile_command(qemu_bin='qemu', plugin=str(plugin),
+                workload_bin='image.bin', workload='demo', target_dir='profile',
+                interval=100, copies=2, qemu_memory='8G', app_range='0x1000:0x2000',
+                marker_range='0x1100:0x1200', excludes=['0x1180:0x1190'],
+                loop_marker_file=markers)
+            self.assertIn(f'loop-markers={markers}',
+                          selected[selected.index('-plugin') + 1])
             with self.assertRaises(ValueError):
                 build_profile_command(qemu_bin='qemu',plugin=str(plugin),
                     workload_bin='image.bin',workload='demo',target_dir='profile',
                     interval=100,copies=1,qemu_memory='8G',app_range='0x1000:0x2000',
                     marker_range='0x1100:0x1200')
-            with self.assertRaisesRegex(ValueError, "synchronization/runtime exclusion"):
-                build_profile_command(qemu_bin='qemu',plugin=str(plugin),
-                    workload_bin='image.bin',workload='demo',target_dir='profile',
-                    interval=100,copies=2,qemu_memory='8G',app_range='0x1000:0x2000',
-                    marker_range='0x1100:0x1200')
+            auto_filtered = build_profile_command(qemu_bin='qemu',plugin=str(plugin),
+                workload_bin='image.bin',workload='demo',target_dir='profile',
+                interval=100,copies=2,qemu_memory='8G',app_range='0x1000:0x2000',
+                marker_range='0x1100:0x1200')
+            self.assertIn('-plugin', auto_filtered)
+            loop_markers = Path(td) / 'loop-markers.txt'
+            loop_markers.write_text('0x1000\n')
+            excluded_pcs = Path(td) / 'excluded-work-pcs.txt'
+            excluded_pcs.write_text('0x1010\n')
+            selected = build_profile_command(qemu_bin='qemu', plugin=str(plugin),
+                workload_bin='image.bin', workload='demo', target_dir='profile',
+                interval=100, copies=2, qemu_memory='8G', app_range='0x1000:0x2000',
+                marker_range='0x1100:0x1200', excludes=['0x1180:0x1190'],
+                loop_marker_file=loop_markers,
+                excluded_work_pcs_file=excluded_pcs)
+            plugin_arg = selected[selected.index('-plugin') + 1]
+            self.assertIn(f'loop-markers={loop_markers}', plugin_arg)
+            self.assertIn(f'exclude-work-pcs={excluded_pcs}', plugin_arg)
 
     def test_checkpoint_command_uses_loop_marker_mode(self):
         with tempfile.TemporaryDirectory() as td:
@@ -118,12 +140,26 @@ class LoopPointPipelineTests(unittest.TestCase):
                 Path(out_log).write_text('Hit GOOD TRAP\n')
                 Path(err_log).write_text('')
                 if '-plugin' in command:
-                    profile = Path(profiling_dir(td, 'lock'))
+                    plugin_arg = command[command.index('-plugin') + 1]
+                    target = next(x.split('=', 1)[1] for x in plugin_arg.split(',')
+                                  if x.startswith('target='))
+                    profile = Path(target)
                     profile.mkdir(parents=True, exist_ok=True)
                     (profile / 'looppoint-regions.jsonl').write_text(
                         json.dumps(row) + '\n' +
                         json.dumps({'type': 'complete', 'regions': 1,
-                                    'work': 5}) + '\n')
+                                    'work': 5, 'raw_work': 5}) + '\n')
+                    events = []
+                    for i in range(10):
+                        events.append({'hart': 0, 'header_pc': '0x1000',
+                                       'branch_pc': '0x1004',
+                                       'branch_count': i + 1,
+                                       'iteration_work': 100,
+                                       'has_load': True, 'has_compute': True,
+                                       'has_side_effect': False})
+                    (profile / 'looppoint-loops.jsonl').write_text(
+                        ''.join(json.dumps(event) + '\n' for event in events))
+                    (profile / 'looppoint-loop-bodies.jsonl').write_text('')
                 else:
                     checkpoint = root / checkpoint_stage_name() / 'lock' / '0'
                     checkpoint.mkdir(parents=True, exist_ok=True)
@@ -156,4 +192,5 @@ class LoopPointPipelineTests(unittest.TestCase):
             report = json.loads((root / checkpoint_stage_name() / 'lock' /
                                  'looppoint-profile-report.json').read_text())
             self.assertEqual(report['per_hart_work'], [2, 3])
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 3)
+            self.assertIn('loop-markers=', calls[1][calls[1].index('-plugin') + 1])
