@@ -103,8 +103,12 @@ def _marker(row, edge):
     hart = int(marker["hart"])
     if hart not in (0, 1):
         raise ValueError(f"region {row.get('index')} has unsupported marker hart {hart}")
+    kind = marker.get("kind", "pc")
+    if kind not in ("pc", "taken"):
+        raise ValueError(f"region {row.get('index')} has unsupported marker kind {kind}")
     return {"source_hart": hart, "pc": _pc(marker["pc"]),
-            "count": _count(marker["count"])}
+            "count": _count(marker["count"]),
+            "kind": kind}
 
 
 def build_looppoint_metadata(profiles, simpoints_path, weights_path):
@@ -187,7 +191,8 @@ def write_metadata(profile_path, simpoints_path, weights_path, json_output,
                                    key=lambda pair: pair[1]["profile_index"]):
             warmup = item.get("warmup")
             w = warmup["start"] if warmup else item["simulation"]["start"]
-            print("\t".join([region, w["pc"], w["count"]]), file=handle)
+            print("\t".join([region, w["pc"], w["count"], w["kind"]]),
+                  file=handle)
     return metadata
 
 

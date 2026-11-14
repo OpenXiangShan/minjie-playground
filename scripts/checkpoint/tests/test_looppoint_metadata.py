@@ -39,17 +39,22 @@ class LoopPointMetadataTests(unittest.TestCase):
             out = build_looppoint_metadata(profiles, p / "simpoints0", p / "weights0")
         self.assertEqual(set(out), {"0", "2"})
         self.assertEqual(out["0"]["simulation"]["start"],
-                         {"source_hart": 0, "pc": "0x100", "count": "1"})
+                         {"source_hart": 0, "pc": "0x100", "count": "1",
+                          "kind": "pc"})
         self.assertNotIn("warmup", out["0"])
         self.assertEqual(out["2"]["warmup"]["start"],
-                         {"source_hart": 1, "pc": "0x104", "count": "2"})
-        self.assertEqual(out["2"]["simulation"]["start"], {"source_hart": 0, "pc": "0x108", "count": "2"})
+                         {"source_hart": 1, "pc": "0x104", "count": "2",
+                          "kind": "pc"})
+        self.assertEqual(out["2"]["simulation"]["start"],
+                         {"source_hart": 0, "pc": "0x108", "count": "2",
+                          "kind": "pc"})
         self.assertAlmostEqual(out["0"]["multiplier"], 2.25)
         self.assertAlmostEqual(out["2"]["multiplier"], 1.125)
 
     def test_marker_target_tsv_uses_global_pc_count_pair(self):
         profiles = [{"type": "region", "index": 0,
-                     "start": {"hart": 1, "pc": "0x100", "count": "3"},
+                     "start": {"hart": 1, "pc": "0x100", "count": "3",
+                               "kind": "taken"},
                      "end": {"hart": 0, "pc": "0x200", "count": "4"},
                      "work": [5, 6], "bbv": {"hart0:0x20": 5}}]
         with tempfile.TemporaryDirectory() as td:
@@ -62,7 +67,7 @@ class LoopPointMetadataTests(unittest.TestCase):
             write_metadata(p / "profile.jsonl", p / "simpoints0",
                            p / "weights0", p / "metadata.json", p / "targets.tsv")
             self.assertEqual((p / "targets.tsv").read_text().strip(),
-                             "0\t0x100\t3")
+                             "0\t0x100\t3\ttaken")
 
     def test_profile_report_summarizes_work_representatives_and_exclusions(self):
         with tempfile.TemporaryDirectory() as td:
@@ -123,6 +128,19 @@ class LoopPointMetadataTests(unittest.TestCase):
 
             profiles[0]["start"]["hart"] = 2
             with self.assertRaisesRegex(ValueError, "unsupported marker hart"):
+                build_looppoint_metadata(profiles, p / "s", p / "w")
+
+    def test_rejects_unknown_marker_trigger_kind(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / "s").write_text("0 0\n")
+            (p / "w").write_text("1 0\n")
+            profiles = [{"index": 0,
+                         "start": {"hart": 0, "pc": "0x100", "count": "1",
+                                   "kind": "conditional"},
+                         "end": {"hart": 0, "pc": "0x104", "count": "1"},
+                         "work": [1, 1]}]
+            with self.assertRaisesRegex(ValueError, "unsupported marker kind"):
                 build_looppoint_metadata(profiles, p / "s", p / "w")
 
     def test_sparse_per_hart_features_get_stable_sorted_bbv_ids(self):

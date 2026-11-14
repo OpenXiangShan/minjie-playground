@@ -89,7 +89,9 @@ def validate_marker_snapshot(sidecar_path: str | Path, marker: dict) -> None:
     snapshot = json.loads(sidecar_path.read_text(encoding="utf-8"))
     key = marker["pc"]
     counts = snapshot.get("pc_counts", {})
-    expected = int(marker["count"]) - 1
+    expected = int(marker["count"])
+    if marker.get("kind", "pc") != "taken":
+        expected -= 1
     actual = counts.get(key)
     if actual != expected:
         raise ValueError(

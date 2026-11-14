@@ -13,7 +13,9 @@ checkpoint triggering:
 1. QEMU's instruction plugin filters a configured user/application address
    range and explicit synchronization/runtime exclusions. It counts valid
    instruction work globally across the two harts and closes an interval at a
-   direct backward-control instruction after the work threshold is met.
+   direct backward-control instruction after the work threshold is met. A
+   branch is accepted as a marker only after the next executed PC confirms the
+   backward target was actually taken.
 2. Each region records per-hart work and a sparse per-hart BBV keyed by
    `(hart, basic-block-ending control PC)`. Per-hart coordinates are
    concatenated for clustering so imbalance remains observable. A global BBV
@@ -26,10 +28,13 @@ checkpoint triggering:
    centroid-nearest representative is the selected region produced by
    SimPoint.
 4. Region checkpoint targets use a **global `(PC, occurrence count)`** pair.
-   The observed hart is stored as `source_hart` for diagnostics only. This
-   matches gem5's shared `PcCountTrackerManager` model, where all per-core
-   trackers update one count per PC. QEMU requires an exact count; a missed
-   target aborts instead of saving a later state.
+   Targets record whether they mean a normal PC boundary or a taken backward
+   branch. Taken-branch targets are confirmed by observing the next executed
+   PC, and the checkpoint is captured at that destination. The observed hart
+   is stored as `source_hart` for diagnostics only. This matches gem5's shared
+   `PcCountTrackerManager` count model, where all per-core trackers update one
+   count per PC. QEMU requires an exact count and trigger kind; a missed or
+   non-taken target aborts instead of saving a later state.
 5. At a target, the QEMU/NEMU extension stops both vCPU threads at instruction
    boundaries, serializes every hart's architectural state plus shared
    physical RAM into GCPT, and writes a marker-count sidecar. This is not a
@@ -52,6 +57,9 @@ regions and features are constructed.
   Dynamic work stealing and nondeterministic task placement are unsupported.
 - Correct app, marker, and synchronization/runtime exclusion ranges for the
   exact binary. Empty exclusions are rejected.
+- The collector does not read privilege mode from plugin callbacks; the app
+  range is the privilege/workload filter. Mixed-mode system workloads must
+  ensure that range excludes kernel execution.
 - Profile must end naturally, report NEMU `HIT GOOD TRAP`, and contain a
   complete footer whose region and work totals match all region records.
   Watchdog-truncated or guest-failed profiles cannot be clustered.
@@ -82,7 +90,9 @@ python3 scripts/checkpoint/generate_checkpoint.py \
 The address tokens are placeholders, not literal values. Artifacts include the
 profile JSONL, compressed SimPoint BBV, SimPoint outputs, LoopPoint metadata and
 target TSV, GCPT files, and marker sidecars. Target TSV columns are
-`region_id`, `pc`, `global_count`.
+`region_id`, `pc`, `global_count`, `kind`, where `kind` is `pc` or `taken`.
+A `taken` target's saved architectural PC is the branch destination; the marker
+PC/count in the sidecar identifies the executed loop branch.
 
 ## Validation Gates
 

@@ -85,6 +85,13 @@ class LoopPointPipelineTests(unittest.TestCase):
             sidecar.write_text(json.dumps({"pc_counts": {"0x11666": 45909}}))
             with self.assertRaisesRegex(ValueError, "expected count 29411.*45909"):
                 validate_marker_snapshot(sidecar, marker)
+            sidecar.write_text(json.dumps({"pc_counts": {"0x11666": 29412}}))
+            taken_marker = {"pc": "0x11666", "count": "29412",
+                            "kind": "taken"}
+            validate_marker_snapshot(sidecar, taken_marker)
+            sidecar.write_text(json.dumps({"pc_counts": {"0x11666": 29411}}))
+            with self.assertRaisesRegex(ValueError, "expected count 29412"):
+                validate_marker_snapshot(sidecar, taken_marker)
 
     def test_profile_is_converted_before_cluster_and_report_has_metadata(self):
         import gzip

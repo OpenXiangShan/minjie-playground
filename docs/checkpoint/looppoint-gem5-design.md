@@ -50,6 +50,11 @@ checkpoint tracker.
 
 - Two-hart RISC-V system emulation only; MTTCG is required for the current
   all-hart serialization barrier.
+- The QEMU collector uses the configured application address range as its
+  user-work filter; QEMU plugin callbacks do not currently inspect RISC-V
+  privilege mode. This matches user-only workloads when ranges are accurate,
+  but is not equivalent to gem5's explicit `inUserMode()` test for mixed-mode
+  system workloads.
 - User/application and marker ranges are explicit. Synchronization/runtime
   ranges must be supplied as exclusions; the pipeline rejects an empty exclusion
   list for multithread sampling.
@@ -59,12 +64,13 @@ checkpoint tracker.
   emitted for gem5-analysis parity and diagnostics.
 - Region size is the global sum of valid, non-excluded instruction work. A
   region closes at a direct backward control instruction's own PC after the
-  work threshold is met. It does not use the computed branch target as the
-  marker. This is an approximation of gem5's backward-branch marker semantics,
-  not the paper's DCFG-derived work-unit construction. Unlike gem5's committed
-  probe, the QEMU plugin sees only static instruction encoding and therefore
-  cannot determine whether a conditional backward branch was taken; it treats
-  backward-target conditional branches as candidates regardless of direction.
+  work threshold is met, after the next executed PC confirms the branch took
+  its backward target. The marker remains the branch's own PC. This is an
+  approximation of gem5's backward-branch marker semantics, not the paper's
+  DCFG-derived work-unit construction. The QEMU plugin confirms direction from
+  sequential pre-instruction callbacks, rather than gem5's committed-instruction
+  probe; exception/interrupt transitions between the branch and next callback
+  are conservatively not classified as taken markers.
 - Marker counts used for checkpoint targets are global per-PC occurrence counts
   across both harts, matching gem5's shared `PcCountTrackerManager`. The hart
   that observed a boundary is retained only as diagnostic provenance.
@@ -94,7 +100,10 @@ checkpoint tracker.
 
 ### Checkpoint and Restore
 
-- Convert representative global PC/count pairs into QEMU targets.
+- Convert representative global PC/count pairs and trigger kinds (`pc` versus
+  confirmed `taken` branch) into QEMU targets. A taken-branch target pauses at
+  the branch destination after validating the branch outcome; a plain PC target
+  pauses before that instruction.
 - At a target, stop both MTTCG vCPU host threads at the documented boundary,
   serialize every hart's architectural state and the one shared physical RAM,
   and write a global PC-count sidecar.
@@ -107,7 +116,7 @@ checkpoint tracker.
 ## Acceptance Gates
 
 1. **gem5 parity unit tests:** global PC counts shared by harts; global valid
-   work threshold; static backward-branch-PC candidate; user/range/exclusion
+   work threshold; taken backward-branch PC marker; user/range/exclusion
    filters; local and global BBV; block lengths; pre-instruction count
    convention.
 2. **Profile integrity:** natural guest completion and consistent footer are
@@ -137,21 +146,24 @@ the benchmark.
 
 - QEMU build passed:
   `ninja -C /nfs/home/zhengzhongqiang/WorkL3Prefetch/qemu-build-looppoint -j8 qemu-system-riscv64 contrib/plugins/liblooppoint.so`.
-- QEMU core unit test `tests/looppoint/test-core.c`: 9/9 passed, including
-  global marker counts and per-region global BBV reset.
+- QEMU core unit test `tests/looppoint/test-core.c`: 10/10 passed, including
+  global marker counts, per-region global BBV reset, and taken/not-taken
+  backward-branch classification.
 - Python pipeline tests:
   `PYTHONPATH=scripts/checkpoint python3 -m unittest discover -s scripts/checkpoint/tests -v`;
-  21/21 passed.
+  22/22 passed.
 - Dual-hart GCPT lock restore smoke passed two-target generation, restore,
   lock release/waiter progress, hart register canaries, final shared result,
-  and a corrupt-register negative control. Evidence is under
-  `looppoint-experiments/20261114-qemu-lock-rerun-final/result.json`.
+  a corrupt-register negative control, and rejection of a target occurrence
+  whose branch was not taken. Taken-branch snapshots resume at the branch
+  destination and sidecars include the branch occurrence. Evidence is under
+  `looppoint-experiments/20261114-qemu-loop-marker-final/result.json`.
 - Natural-completion profiling of that fixture reported `HIT GOOD TRAP`, emitted
   1001 regions, and Minjie's `validate_complete_profile()` accepted the
-  matching footer (1,004,242 valid instructions in the final rerun). The profile
-  was converted to a 207-byte SimPoint BBV. This fixture validates profile
-  integrity only; its excluded spin loop leaves most regions with work on hart
-  0 only.
+  matching footer. One final run recorded 1,005,676 valid instructions and a
+  203-byte SimPoint BBV. Exact work totals vary with the fixture's host-thread
+  interleaving; this fixture validates profile integrity only, and its excluded
+  spin loop leaves most regions with work on hart 0 only.
 - SimPoint clustering was **not executed** because no SimPoint binary was
   available in the configured environment. Command parameters and metadata
   mapping are unit-tested only.
