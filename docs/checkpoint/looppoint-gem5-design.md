@@ -157,7 +157,7 @@ the benchmark.
   a corrupt-register negative control, and rejection of a target occurrence
   whose branch was not taken. Taken-branch snapshots resume at the branch
   destination and sidecars include the branch occurrence. Evidence is under
-  `looppoint-experiments/20261114-qemu-loop-marker-final/result.json`.
+  `looppoint-experiments/20261114-qemu-loop-marker-final-verify/result.json`.
 - Natural-completion profiling of that fixture reported `HIT GOOD TRAP`, emitted
   1001 regions, and Minjie's `validate_complete_profile()` accepted the
   matching footer. One final run recorded 1,005,676 valid instructions and a
