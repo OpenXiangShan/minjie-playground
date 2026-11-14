@@ -9,11 +9,14 @@ from generate_checkpoint import load_nemu_paths
 from generate_checkpoint import profiling_dir
 
 
-def max_k_for_workload(workload: str, requested_max_k: int | None = None) -> int:
+def max_k_for_workload(workload: str, requested_max_k: int | None = None,
+                       exact: bool = False) -> int:
     default_max_k = 100 if workload == "xalancbmk" else 30
     if requested_max_k is None:
         return default_max_k
-    return max(default_max_k, requested_max_k)
+    if requested_max_k < 1:
+        raise ValueError("maxK must be positive")
+    return requested_max_k if exact else max(default_max_k, requested_max_k)
 
 
 def build_cluster_command(*,
@@ -24,9 +27,12 @@ def build_cluster_command(*,
                           mem_bind: str,
                           max_k: int | None,
                           seedkm: int,
-                          seedproj: int) -> list[str]:
+                          seedproj: int,
+                          num_init_seeds: int = 2,
+                          projection_dim: int | None = None,
+                          exact_max_k: bool = False) -> list[str]:
     output_dir = cluster_dir(archive_root, workload)
-    return [
+    command = [
         "numactl",
         f"--cpunodebind={cpu_bind}",
         f"--membind={mem_bind}",
@@ -39,9 +45,9 @@ def build_cluster_command(*,
         os.path.join(output_dir, "weights0"),
         "-inputVectorsGzipped",
         "-maxK",
-        str(max_k_for_workload(workload, max_k)),
+        str(max_k_for_workload(workload, max_k, exact=exact_max_k)),
         "-numInitSeeds",
-        "2",
+        str(num_init_seeds),
         "-iters",
         "1000",
         "-seedkm",
@@ -49,6 +55,9 @@ def build_cluster_command(*,
         "-seedproj",
         str(seedproj),
     ]
+    if projection_dim is not None:
+        command.extend(["-dim", str(projection_dim)])
+    return command
 
 
 def run_cluster_step(*,
@@ -56,7 +65,12 @@ def run_cluster_step(*,
                      workload: str,
                      max_k: int | None = None,
                      cpu_bind: str = "0",
-                     mem_bind: str = "0") -> None:
+                     mem_bind: str = "0",
+                     seedkm: int | None = None,
+                     seedproj: int | None = None,
+                     num_init_seeds: int = 2,
+                     projection_dim: int | None = None,
+                     exact_max_k: bool = False) -> None:
     nemu_paths = load_nemu_paths()
     output_dir = cluster_dir(archive_root, workload)
     os.makedirs(output_dir, exist_ok=True)
@@ -69,8 +83,11 @@ def run_cluster_step(*,
         cpu_bind=cpu_bind,
         mem_bind=mem_bind,
         max_k=max_k,
-        seedkm=random.randint(100000, 999999),
-        seedproj=random.randint(100000, 999999),
+        seedkm=seedkm if seedkm is not None else random.randint(100000, 999999),
+        seedproj=seedproj if seedproj is not None else random.randint(100000, 999999),
+        num_init_seeds=num_init_seeds,
+        projection_dim=projection_dim,
+        exact_max_k=exact_max_k,
     )
 
     with open(os.path.join(log_dir, "cluster.out.log"), "w",

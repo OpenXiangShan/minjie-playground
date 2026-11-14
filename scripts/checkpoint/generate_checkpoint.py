@@ -54,6 +54,7 @@ class QemuPaths:
     home: str
     qemu: str
     profiling_plugin: str
+    looppoint_plugin: str
 
 
 class WorkloadProgress:
@@ -468,6 +469,13 @@ def load_qemu_paths() -> QemuPaths:
             "plugins",
             "libprofilingv2.so",
         ),
+        looppoint_plugin=os.path.join(
+            qemu_home,
+            "build",
+            "contrib",
+            "plugins",
+            "liblooppoint.so",
+        ),
     )
     missing = [
         path for path in [paths.qemu, paths.profiling_plugin]
@@ -861,6 +869,20 @@ def validate_input_args(args) -> None:
         raise ValueError("--interval must be a positive integer")
     if args.max_k is not None and args.max_k <= 0:
         raise ValueError("--max-k must be a positive integer")
+    if args.sampling_method not in ("simpoint", "looppoint"):
+        raise ValueError("--sampling-method must be simpoint or looppoint")
+    if args.sampling_method == "looppoint":
+        if args.copies != 2:
+            raise ValueError("LoopPoint currently requires --copies 2")
+        if args.app_range is None or args.marker_range is None:
+            raise ValueError("LoopPoint requires --app-range and --marker-range")
+        if args.resume_after is not None:
+            raise ValueError("LoopPoint resume is not supported in the first implementation")
+        qemu_paths = load_qemu_paths()
+        if not os.path.isfile(qemu_paths.looppoint_plugin):
+            raise FileNotFoundError(
+                f"LoopPoint QEMU plugin not found: {qemu_paths.looppoint_plugin}; "
+                "build the qemu-looppoint contrib plugin first")
 
 
 def ensure_resume_logs(archive_root: str, workload: str,
@@ -918,7 +940,11 @@ def build_single_run_args(input_path: str, workload_name: str | None,
                           copies: int,
                           qemu_memory: str | None,
                           max_k: int | None,
-                          resume_after: str | None) -> argparse.Namespace:
+                          resume_after: str | None,
+                          sampling_method: str = "simpoint",
+                          app_range: str | None = None,
+                          marker_range: str | None = None,
+                          exclude_range: list[str] | None = None) -> argparse.Namespace:
     return argparse.Namespace(
         input_path=input_path,
         name=workload_name,
@@ -929,6 +955,10 @@ def build_single_run_args(input_path: str, workload_name: str | None,
         qemu_memory=qemu_memory,
         max_k=max_k,
         resume_after=resume_after,
+        sampling_method=sampling_method,
+        app_range=app_range,
+        marker_range=marker_range,
+        exclude_range=exclude_range or [],
     )
 
 
@@ -1016,6 +1046,10 @@ def run_workload(*,
                  copies: int,
                  max_k: int | None,
                  resume_after: str | None,
+                 sampling_method: str = "simpoint",
+                 app_range: str | None = None,
+                 marker_range: str | None = None,
+                 exclude_range: list[str] | None = None,
                  qemu_memory: str | None = None,
                  cpu_bind: str = "0",
                  mem_bind: str = "0",
@@ -1071,6 +1105,10 @@ def run_workload(*,
         "qemu_memory": effective_qemu_memory or "",
         "max_k": max_k,
         "resume_after": resume_after,
+        "sampling_method": sampling_method,
+        "app_range": app_range or "",
+        "marker_range": marker_range or "",
+        "exclude_range": exclude_range or [],
     }
     request_dir = metadata_dir or layout["metadata"]
     metadata_path = write_request_metadata(request_dir,
@@ -1091,7 +1129,22 @@ def run_workload(*,
     ensure_resume_logs(archive_root, workload_name, effective_resume_after)
 
     try:
-        if effective_resume_after is None:
+        if sampling_method == "looppoint":
+            from step_looppoint import run_looppoint_pipeline
+            print_workload_log(
+                f"[LoopPoint] start workload={workload_name} interval={interval} copies={copies}",
+                progress)
+            run_looppoint_pipeline(
+                archive_root=archive_root, workload=workload_name,
+                workload_bin=bin_path, interval=interval, copies=copies,
+                qemu_memory=effective_qemu_memory, max_k=max_k,
+                app_range=app_range, marker_range=marker_range,
+                excludes=exclude_range or [], cpu_bind=cpu_bind,
+                mem_bind=mem_bind)
+            print_workload_log(
+                f"[LoopPoint] profiling, cluster, and marker checkpoints complete workload={workload_name}",
+                progress)
+        elif effective_resume_after is None:
             print_workload_log(
                 f"[Profiling] start workload={workload_name} interval={interval} cpu={cpu_bind} mem={mem_bind}",
                 progress,
@@ -1159,25 +1212,26 @@ def run_workload(*,
                 f"[Checkpoint] start workload={workload_name} interval={interval} cpu={cpu_bind} mem={mem_bind}",
                 progress,
             )
-        checkpoint_rc = run_checkpoint_step(
-            archive_root=archive_root,
-            workload=workload_name,
-            workload_bin=bin_path,
-            interval=interval,
-            copies=copies,
-            qemu_memory=effective_qemu_memory,
-            cpu_bind=cpu_bind,
-            mem_bind=mem_bind,
-        )
-        if checkpoint_rc != 0:
-            raise RuntimeError(
-                f"checkpoint stage failed for {workload_name} with exit code "
-                f"{checkpoint_rc}; see "
-                f"{checkpoint_log_dir(archive_root, workload_name)}")
-        print_workload_log(
-            f"[Checkpoint] done workload={workload_name} log={checkpoint_log_dir(archive_root, workload_name)}",
-            progress,
-        )
+        if sampling_method == "simpoint":
+            checkpoint_rc = run_checkpoint_step(
+                archive_root=archive_root,
+                workload=workload_name,
+                workload_bin=bin_path,
+                interval=interval,
+                copies=copies,
+                qemu_memory=effective_qemu_memory,
+                cpu_bind=cpu_bind,
+                mem_bind=mem_bind,
+            )
+            if checkpoint_rc != 0:
+                raise RuntimeError(
+                    f"checkpoint stage failed for {workload_name} with exit code "
+                    f"{checkpoint_rc}; see "
+                    f"{checkpoint_log_dir(archive_root, workload_name)}")
+            print_workload_log(
+                f"[Checkpoint] done workload={workload_name} log={checkpoint_log_dir(archive_root, workload_name)}",
+                progress,
+            )
     finally:
         if resume_after == AUTO_RESUME:
             restore_auto_resume_artifacts(archive_root, workload_name)
@@ -1245,6 +1299,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume-after",
                         choices=["profiling", "cluster", AUTO_RESUME],
                         help="Resume from a later stage")
+    parser.add_argument("--sampling-method", choices=["simpoint", "looppoint"],
+                        default="simpoint",
+                        help="Sampling pipeline; LoopPoint currently requires a two-hart workload and explicit address ranges")
+    parser.add_argument("--app-range", help="LoopPoint user workload address range BEGIN:END")
+    parser.add_argument("--marker-range", help="LoopPoint loop-marker address range BEGIN:END")
+    parser.add_argument("--exclude-range", action="append", default=[],
+                        help="LoopPoint code range excluded from BBV/work counting; repeatable")
     return parser
 
 
@@ -1281,6 +1342,10 @@ def main() -> int:
                 "archive_id": archive_id,
                 "interval": args.interval,
                 "copies": args.copies,
+                "sampling_method": args.sampling_method,
+                "app_range": args.app_range or "",
+                "marker_range": args.marker_range or "",
+                "exclude_range": args.exclude_range,
                 "qemu_memory": args.qemu_memory or "auto",
                 "max_k": args.max_k,
                 "resume_after": args.resume_after,
@@ -1296,6 +1361,10 @@ def main() -> int:
                 archive_root=archive_root,
                 interval=args.interval,
                 copies=args.copies,
+                sampling_method=args.sampling_method,
+                app_range=args.app_range,
+                marker_range=args.marker_range,
+                exclude_range=args.exclude_range,
                 qemu_memory=args.qemu_memory,
                 max_k=args.max_k,
                 resume_after=args.resume_after,
@@ -1325,6 +1394,10 @@ def main() -> int:
             "archive_id": archive_id,
             "interval": args.interval,
             "copies": args.copies,
+            "sampling_method": args.sampling_method,
+            "app_range": args.app_range or "",
+            "marker_range": args.marker_range or "",
+            "exclude_range": args.exclude_range,
             "qemu_memory": args.qemu_memory or "auto",
             "max_k": args.max_k,
             "resume_after": args.resume_after,
@@ -1369,6 +1442,10 @@ def main() -> int:
                                      archive_root=archive_root,
                                      interval=args.interval,
                                      copies=args.copies,
+                                     sampling_method=args.sampling_method,
+                                     app_range=args.app_range,
+                                     marker_range=args.marker_range,
+                                     exclude_range=args.exclude_range,
                                      qemu_memory=args.qemu_memory,
                                      max_k=args.max_k,
                                      resume_after=args.resume_after,

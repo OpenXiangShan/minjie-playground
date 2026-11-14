@@ -2,6 +2,9 @@
 
 This directory generates checkpoints from GCPT-bootable bin files.
 
+For the experimental LoopPoint path, address-range requirements, and current
+two-hart limitations, see [looppoint.md](looppoint.md).
+
 Inputs can be:
 - A single bin file
 - A directory containing multiple bin files
