@@ -1,16 +1,22 @@
 import argparse
 import concurrent.futures
+import hashlib
+import json
+import mmap
 import os
+import re
 import shutil
 import struct
+import tempfile
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 AUTO_RESUME = "auto"
+COMPRESSED_CHECKPOINT_SUFFIXES = (".gz", ".zstd", ".zst")
 COMPLETE_STATE = "complete"
-AUTO_RESUME_BACKUP_SUFFIX = "auto-resume-full"
 KNOWN_WORKLOAD_SUFFIXES = (
     ".fw_payload.bin",
     ".bin",
@@ -392,12 +398,56 @@ def workload_hart_count(workload_bin: str) -> int | None:
     return None
 
 
-def validate_workload_copies(workload_bin: str, copies: int) -> None:
+def validate_workload(workload_bin: str, copies: int) -> None:
     hart_count = workload_hart_count(workload_bin)
     if hart_count is not None and hart_count != copies:
         raise ValueError(
             f"workload DTB declares {hart_count} enabled harts, but --copies is "
             f"{copies}; rerun with --copies {hart_count}")
+    path = Path(workload_bin)
+    name = strip_known_bin_suffix(path.name)
+    for manifest in (path.with_suffix(".json"), path.parent.parent / "manifest" / f"{name}.json"):
+        if manifest.is_file():
+            metadata = json.loads(manifest.read_text())
+            profiling = metadata.get("profiling", metadata.get("PROFILING"))
+            if str(profiling).lower() in ("0", "false", "off"):
+                raise ValueError(f"profiling disabled by {manifest}")
+
+    # Opaque/compressed payloads are checked at runtime. Recognize the builder's
+    # shell commands and the direct RISC-V li a0,code / nemu_trap sequence.
+    with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        markers = set(re.findall(rb"(?m)^[ \t]*(?:/bin/)?nemu-trap[ \t]+(25[678])\b", image))
+        for code in (256, 257, 258):
+            if image.find(struct.pack("<II", code << 20 | 0x513, 0x6b)) >= 0:
+                markers.add(str(code).encode())
+        if (markers or image[:2] == b"#!") and b"257" not in markers:
+            raise ValueError(f"missing profiling start marker 257 in {path}")
+
+
+def validate_stage_logs(log_dir: str, stage: str, copies: int) -> None:
+    started, finished = set(), set()
+    good = False
+    for suffix in ("out", "err"):
+        path = Path(log_dir) / f"{stage}.{suffix}.log"
+        with path.open(errors="replace") as stream:
+            for line in stream:
+                text = line.lower()
+                if any(msg in text for msg in ("bad trap", "kernel panic", "profilingv2: failed",
+                                               "profiling never started", "missing cpu0 workload exit")):
+                    raise RuntimeError(f"{stage} failed in {path}: {line.strip()}")
+                good |= "hit good trap" in text
+                marker = re.search(r"notify cpu index (\d+) nemu_trap", text)
+                if marker:
+                    hart = int(marker[1])
+                    if "workload start profiling" in text:
+                        started.add(hart)
+                    if "worklaod exit" in text or "workload exit" in text:
+                        finished.add(hart)
+    expected = set(range(copies))
+    if copies > 1 and started != expected:
+        raise RuntimeError(f"unexpected start markers in {log_dir}: {sorted(started)}")
+    if stage == "profiling" and (not good or (copies > 1 and finished != expected)):
+        raise RuntimeError(f"incomplete profiling run in {log_dir}")
 
 
 def resolve_qemu_memory(workload_bin: str, qemu_memory: str | None) -> str:
@@ -587,16 +637,20 @@ def json_output_dir(base_path: str, checkpoint_name: str) -> str:
     return os.path.join(base_path, "json", checkpoint_name)
 
 
+def checkpoint_files(directory: Path) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    files = [p for p in directory.iterdir()
+             if p.is_file() and p.suffix in COMPRESSED_CHECKPOINT_SUFFIXES]
+    if len(files) > 1:
+        raise ValueError(f"ambiguous checkpoints in {directory}")
+    return files
+
+
 def count_checkpoints(archive_root: str, workload: str) -> int:
     from step_checkpoint import count_checkpoints as _count_checkpoints
 
     return _count_checkpoints(archive_root, workload)
-
-
-def validate_outputs(archive_root: str, workload: str) -> None:
-    from step_checkpoint import validate_outputs as _validate_outputs
-
-    _validate_outputs(archive_root, workload)
 
 
 def generate_checkpoint_metadata(archive_root, workloads, times, ids):
@@ -668,74 +722,30 @@ def clear_aggregate_metadata(archive_root: str) -> None:
         remove_path(path)
 
 
-def validate_resume_artifacts(archive_root: str, workload: str,
-                              resume_after: str | None) -> None:
-    required = []
-    if resume_after == "profiling":
-        required = [os.path.join(profiling_dir(archive_root, workload), "simpoint_bbv.gz")]
-    elif resume_after == "cluster":
-        required = [
-            os.path.join(cluster_dir(archive_root, workload), "simpoints0"),
-            os.path.join(cluster_dir(archive_root, workload), "weights0"),
-        ]
-
-    for path in required:
-        if not os.path.exists(path):
-            raise FileNotFoundError(f"required resume artifact missing: {path}")
+def file_digest(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        while block := stream.read(MIB):
+            digest.update(block)
+    return digest.hexdigest()
 
 
-def parse_simpoint_points(simpoints_path: str) -> list[str]:
-    points = []
-    with open(simpoints_path, "r", encoding="utf-8") as handle:
-        for raw_line in handle:
-            parts = raw_line.split()
-            if parts:
-                points.append(parts[0])
-    return points
+def cluster_digest(archive_root: str, workload: str) -> str:
+    directory = Path(cluster_dir(archive_root, workload))
+    hashes = file_digest(directory / "simpoints0") + file_digest(directory / "weights0")
+    return hashlib.sha256(hashes.encode()).hexdigest()
 
 
-def read_cluster_rows(cluster_output_dir: str) -> tuple[dict[str, str], dict[str, str]]:
-    simpoint_rows = {}
-    weight_rows = {}
+def detect_auto_resume_state(archive_root: str, workload: str, copies: int = 1,
+                             qemu_memory: str | None = None) -> dict[str, object]:
+    from step_checkpoint import inspect_checkpoints
+    from step_profiling import validate_profiling
 
-    with open(os.path.join(cluster_output_dir, "simpoints0"),
-              "r",
-              encoding="utf-8") as handle:
-        for raw_line in handle:
-            parts = raw_line.split()
-            if len(parts) >= 2:
-                point, cluster_id = parts[0], parts[1]
-                simpoint_rows[point] = cluster_id
-
-    with open(os.path.join(cluster_output_dir, "weights0"),
-              "r",
-              encoding="utf-8") as handle:
-        for raw_line in handle:
-            parts = raw_line.split()
-            if len(parts) >= 2:
-                weight, cluster_id = parts[0], parts[1]
-                weight_rows[cluster_id] = weight
-
-    return simpoint_rows, weight_rows
-
-
-def checkpoint_point_has_artifact(point_dir: str) -> bool:
-    if not os.path.isdir(point_dir):
-        return False
-    return any(name.endswith((".gz", ".zstd")) for name in os.listdir(point_dir))
-
-
-def detect_auto_resume_state(archive_root: str, workload: str) -> dict[str, object]:
     profiling_path = os.path.join(profiling_dir(archive_root, workload),
                                   "simpoint_bbv.gz")
     workload_cluster_dir = cluster_dir(archive_root, workload)
     simpoints_path = os.path.join(workload_cluster_dir, "simpoints0")
     weights_path = os.path.join(workload_cluster_dir, "weights0")
-    simpoints_read_path = (f"{simpoints_path}.{AUTO_RESUME_BACKUP_SUFFIX}"
-                           if os.path.exists(
-                               f"{simpoints_path}.{AUTO_RESUME_BACKUP_SUFFIX}")
-                           else simpoints_path)
-    workload_checkpoint_dir = checkpoint_dir(archive_root, workload)
 
     if not os.path.exists(profiling_path):
         return {
@@ -747,6 +757,7 @@ def detect_auto_resume_state(archive_root: str, workload: str) -> dict[str, obje
             "missing_points": [],
         }
 
+    validate_profiling(archive_root, workload, copies)
     if not (os.path.exists(simpoints_path) and os.path.exists(weights_path)):
         return {
             "state": "after_profiling",
@@ -757,16 +768,13 @@ def detect_auto_resume_state(archive_root: str, workload: str) -> dict[str, obje
             "missing_points": [],
         }
 
-    expected_points = parse_simpoint_points(simpoints_read_path)
-    present_points = [
-        point for point in expected_points
-        if checkpoint_point_has_artifact(os.path.join(workload_checkpoint_dir, point))
-    ]
-    missing_points = [
-        point for point in expected_points if point not in set(present_points)
-    ]
+    present_points, missing_points = inspect_checkpoints(
+        archive_root, workload, copies, qemu_memory)
+    if present_points:
+        validate_stage_logs(checkpoint_log_dir(archive_root, workload), "checkpoint", copies)
+    expected_points = present_points + missing_points
 
-    if expected_points and not missing_points:
+    if not missing_points:
         return {
             "state": COMPLETE_STATE,
             "resume_after": None,
@@ -786,50 +794,17 @@ def detect_auto_resume_state(archive_root: str, workload: str) -> dict[str, obje
     }
 
 
-def backup_file_once(path: str, suffix: str) -> None:
-    if not os.path.exists(path):
-        return
-    backup_path = f"{path}.{suffix}"
-    if not os.path.exists(backup_path):
-        shutil.copy2(path, backup_path)
+def write_missing_points(root: str, archive_root: str, workload: str, missing: list[str]) -> None:
+    from step_metadata import cluster_weight
 
-
-def restore_auto_resume_artifacts(archive_root: str, workload: str) -> None:
-    workload_cluster_dir = cluster_dir(archive_root, workload)
-    for name in ["simpoints0", "weights0"]:
-        path = os.path.join(workload_cluster_dir, name)
-        backup_path = f"{path}.{AUTO_RESUME_BACKUP_SUFFIX}"
-        if os.path.exists(backup_path):
-            shutil.copy2(backup_path, path)
-
-
-def prepare_auto_resume_artifacts(archive_root: str, workload: str,
-                                  state: dict[str, object]) -> str | None:
-    resume_after = state["resume_after"]
-    if resume_after != "cluster":
-        return resume_after
-
-    missing_points = list(state.get("missing_points", []))
-    present_points = list(state.get("present_points", []))
-    if not missing_points or not present_points:
-        return resume_after
-
-    workload_cluster_dir = cluster_dir(archive_root, workload)
-    simpoints_path = os.path.join(workload_cluster_dir, "simpoints0")
-    weights_path = os.path.join(workload_cluster_dir, "weights0")
-    restore_auto_resume_artifacts(archive_root, workload)
-    backup_file_once(simpoints_path, AUTO_RESUME_BACKUP_SUFFIX)
-    backup_file_once(weights_path, AUTO_RESUME_BACKUP_SUFFIX)
-
-    simpoint_rows, weight_rows = read_cluster_rows(workload_cluster_dir)
-    with open(simpoints_path, "w", encoding="utf-8") as simpoints, open(
-            weights_path, "w", encoding="utf-8") as weights:
-        for new_cluster_id, point in enumerate(missing_points):
-            old_cluster_id = simpoint_rows[point]
+    points = cluster_weight(Path(archive_root) / cluster_stage_name(), workload)
+    directory = Path(root) / workload
+    directory.mkdir()
+    with (directory / "simpoints0").open("w") as simpoints, (
+            directory / "weights0").open("w") as weights:
+        for new_cluster_id, point in enumerate(missing):
             print(f"{point} {new_cluster_id}", file=simpoints)
-            print(f"{weight_rows[old_cluster_id]} {new_cluster_id}", file=weights)
-
-    return resume_after
+            print(f"{points[point]} {new_cluster_id}", file=weights)
 
 
 def inspect_input_kind(input_path: str) -> str:
@@ -863,19 +838,6 @@ def validate_input_args(args) -> None:
         raise ValueError("--max-k must be a positive integer")
 
 
-def ensure_resume_logs(archive_root: str, workload: str,
-                       resume_after: str | None) -> None:
-    if resume_after is None:
-        return
-    log_dir = profiling_log_dir(archive_root, workload)
-    os.makedirs(log_dir, exist_ok=True)
-    for name in ["profiling.out.log", "profiling.err.log"]:
-        path = os.path.join(log_dir, name)
-        if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write("")
-
-
 def reset_stage_outputs(archive_root: str, workload: str,
                         resume_after: str | None,
                         preserve_checkpoint_workload: bool = False) -> None:
@@ -898,14 +860,14 @@ def reset_stage_outputs(archive_root: str, workload: str,
             cluster_log_dir(archive_root, workload),
         ],
         "checkpoint": [
-            checkpoint_log_dir(archive_root, workload),
             workload_json_path(archive_root, workload),
             os.path.join(archive_root, "checkpoint-0-0-0", "cluster-0-0.json"),
             os.path.join(archive_root, "checkpoint-0-0-0", "checkpoint.lst"),
         ],
     }
     if not preserve_checkpoint_workload:
-        stage_paths["checkpoint"].insert(0, checkpoint_dir(archive_root, workload))
+        stage_paths["checkpoint"].extend([checkpoint_dir(archive_root, workload),
+                                          checkpoint_log_dir(archive_root, workload)])
 
     for stage in stages_to_remove:
         for path in stage_paths[stage]:
@@ -968,7 +930,8 @@ def derive_common_bin_suffix(names: list[str]) -> str:
 
 
 def derive_directory_entries(input_dir: str) -> tuple[list[dict[str, str]], str]:
-    files = sorted(entry for entry in Path(input_dir).iterdir() if entry.is_file())
+    files = sorted(entry for entry in Path(input_dir).iterdir()
+                   if entry.is_file() and entry.suffix != ".json")
     if not files:
         raise ValueError(f"input directory does not contain any files: {input_dir}")
 
@@ -1029,15 +992,53 @@ def run_workload(*,
 
     layout = build_archive_layout(archive_root)
     ensure_directories(layout.values())
-    load_nemu_paths()
+    validate_workload(bin_path, copies)
+    nemu = load_nemu_paths()
+    effective_qemu_memory = None
+    tools = [nemu.simpoint]
     if copies > 1:
-        load_qemu_paths()
+        qemu = load_qemu_paths()
+        tools.extend([qemu.qemu, qemu.profiling_plugin])
+        effective_qemu_memory = resolve_qemu_memory(bin_path, qemu_memory)
+    else:
+        tools.append(nemu.nemu)
 
+    request = {
+        "bin": os.path.realpath(bin_path),
+        "name": workload_name,
+        "archive_id": os.path.basename(archive_root),
+        "interval": interval,
+        "copies": copies,
+        "qemu_memory": effective_qemu_memory or "",
+        "max_k": max_k,
+        "bin_sha256": file_digest(bin_path),
+        "tools_sha256": ",".join(file_digest(path) for path in tools),
+        "cpu": QEMU_CPU if copies > 1 else "",
+    }
+    request_dir = metadata_dir or layout["metadata"]
+    metadata_path = Path(request_dir) / f"{workload_name}.yaml"
     effective_resume_after = resume_after
-    preserve_checkpoint_workload = False
+    missing = []
+    checkpoint_root = Path(checkpoint_dir(archive_root, workload_name))
+    if resume_after and (metadata_path.exists() or checkpoint_root.exists() or
+                         Path(profiling_dir(archive_root, workload_name)).exists()):
+        if not metadata_path.is_file():
+            raise ValueError(f"missing resume configuration for {workload_name}")
+        previous = dict(line.split(": ", 1) for line in metadata_path.read_text().splitlines()
+                        if ": " in line)
+        for key, value in request.items():
+            if previous.get(key) != str(value):
+                raise ValueError(f"resume configuration mismatch for {workload_name}: {key}")
+        if resume_after in (AUTO_RESUME, "cluster") and (
+                "cluster_sha256" in previous or checkpoint_root.exists()):
+            if previous.get("cluster_sha256") != cluster_digest(archive_root, workload_name):
+                raise ValueError(f"SimPoint set changed for {workload_name}")
+
     if resume_after == AUTO_RESUME:
-        state = detect_auto_resume_state(archive_root, workload_name)
+        state = detect_auto_resume_state(archive_root, workload_name, copies, effective_qemu_memory)
         if state["skip"]:
+            if generate_metadata:
+                generate_checkpoint_metadata(archive_root, [workload_name], [1, 1, 1], [0, 0, 0])
             workload_checkpoint_dir = checkpoint_dir(archive_root, workload_name)
             if progress is not None:
                 progress.mark_success()
@@ -1048,34 +1049,22 @@ def run_workload(*,
                 "name": workload_name,
                 "archive_id": os.path.basename(archive_root),
                 "archive_root": archive_root,
-                "checkpoint_count": count_checkpoints(archive_root, workload_name),
+                "checkpoint_count": len(state["present_points"]),
                 "checkpoint_dir": workload_checkpoint_dir,
                 "skipped": 1,
             }
-        effective_resume_after = prepare_auto_resume_artifacts(
-            archive_root, workload_name, state)
-        preserve_checkpoint_workload = bool(state.get("present_points"))
+        effective_resume_after = state["resume_after"]
+        missing = state["missing_points"]
+    elif resume_after:
+        from step_profiling import validate_profiling
+        validate_profiling(archive_root, workload_name, copies)
+        if resume_after == "cluster":
+            from step_metadata import cluster_weight
+            cluster_weight(Path(archive_root) / cluster_stage_name(), workload_name)
 
-    validate_workload_copies(bin_path, copies)
-
-    effective_qemu_memory = None
-    if copies > 1:
-        effective_qemu_memory = resolve_qemu_memory(bin_path, qemu_memory)
-
-    request = {
-        "bin": os.path.realpath(bin_path),
-        "name": workload_name,
-        "archive_id": os.path.basename(archive_root),
-        "interval": interval,
-        "copies": copies,
-        "qemu_memory": effective_qemu_memory or "",
-        "max_k": max_k,
-        "resume_after": resume_after,
-    }
-    request_dir = metadata_dir or layout["metadata"]
-    metadata_path = write_request_metadata(request_dir,
-                                           request,
-                                           filename=f"{workload_name}.yaml")
+    request["resume_after"] = resume_after
+    if effective_resume_after != "cluster":
+        write_request_metadata(request_dir, request, metadata_path.name)
     print_workload_log(
         f"[Workload] name={workload_name} archive={os.path.basename(archive_root)} input={os.path.realpath(bin_path)}",
         progress,
@@ -1085,12 +1074,15 @@ def run_workload(*,
         archive_root,
         workload_name,
         effective_resume_after,
-        preserve_checkpoint_workload=preserve_checkpoint_workload,
+        preserve_checkpoint_workload=bool(missing),
     )
-    validate_resume_artifacts(archive_root, workload_name, effective_resume_after)
-    ensure_resume_logs(archive_root, workload_name, effective_resume_after)
-
-    try:
+    retry_dir = tempfile.TemporaryDirectory(dir=request_dir) if missing else nullcontext()
+    with retry_dir as simpoint_root:
+        if missing:
+            write_missing_points(simpoint_root, archive_root, workload_name, missing)
+            for point in missing:
+                for artifact in checkpoint_files(checkpoint_root / point):
+                    artifact.unlink()
         if effective_resume_after is None:
             print_workload_log(
                 f"[Profiling] start workload={workload_name} interval={interval} cpu={cpu_bind} mem={mem_bind}",
@@ -1159,7 +1151,10 @@ def run_workload(*,
                 f"[Checkpoint] start workload={workload_name} interval={interval} cpu={cpu_bind} mem={mem_bind}",
                 progress,
             )
+        request["cluster_sha256"] = cluster_digest(archive_root, workload_name)
+        metadata_path = write_request_metadata(request_dir, request, metadata_path.name)
         checkpoint_rc = run_checkpoint_step(
+            simpoint_root=simpoint_root,
             archive_root=archive_root,
             workload=workload_name,
             workload_bin=bin_path,
@@ -1178,11 +1173,6 @@ def run_workload(*,
             f"[Checkpoint] done workload={workload_name} log={checkpoint_log_dir(archive_root, workload_name)}",
             progress,
         )
-    finally:
-        if resume_after == AUTO_RESUME:
-            restore_auto_resume_artifacts(archive_root, workload_name)
-
-    validate_outputs(archive_root, workload_name)
     if generate_metadata:
         print_workload_log(f"[Metadata] start workload={workload_name}", progress)
         clear_aggregate_metadata(archive_root)
@@ -1271,7 +1261,6 @@ def main() -> int:
                                                             entries[0]["name"])
         archive_root = build_archive_root(archive_id)
         ensure_directories(build_archive_layout(archive_root).values())
-        clear_aggregate_metadata(archive_root)
         write_request_metadata(
             os.path.join(archive_root, "metadata"),
             {
@@ -1316,7 +1305,6 @@ def main() -> int:
     archive_root = build_archive_root(archive_id)
     layout = build_archive_layout(archive_root)
     ensure_directories(layout.values())
-    clear_aggregate_metadata(archive_root)
     write_request_metadata(
         layout["metadata"],
         {
@@ -1400,6 +1388,7 @@ def main() -> int:
         return 1
 
     print_workload_log("[Metadata] start workload=batch", progress)
+    clear_aggregate_metadata(archive_root)
     generate_checkpoint_metadata(
         archive_root=archive_root,
         workloads=[entry["name"] for entry in entries],
