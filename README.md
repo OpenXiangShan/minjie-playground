@@ -10,13 +10,13 @@ MinJie Playground developed by [XiangShan team](https://github.com/OpenXiangShan
 | Fpga Difftest | [docs/FpgaDiff](docs/FpgaDiff/README.md) |
 | Fpga without DiffTest | [English](docs/Fpga/README.md) / [中文](docs/Fpga/README.zh-CN.md) |
 | ML Synthesis | [docs/ml-synthesis.md](docs/ml-synthesis.md) |
-| Performance Exploration | [scripts/perf-explore](scripts/perf-explore/README.md) / [Skill](skills/perf-explore/SKILL.md) |
+| Performance Exploration | [Skill](skills/perf-explore/SKILL.md) / [CLI reference](skills/perf-explore/references/cli.md) |
 
 ## Performance Exploration
 
-Use [`scripts/pex`](scripts/pex) for the shared paper and experiment ledger (Python 3.11+, standard library only). The [perf-explore skill](skills/perf-explore/SKILL.md) describes the research workflow; the CLI, storage, prompt and cases live in [`scripts/perf-explore/`](scripts/perf-explore/).
+Use [perf-analysis](skills/perf-analysis/) to diagnose bottlenecks and [perf-explore](skills/perf-explore/SKILL.md) to study mechanisms and run experiments. The skill includes the [exploration workflow](skills/perf-explore/references/workflow.md), [case studies](skills/perf-explore/references/cases.md) and ledger implementation. **The final report must be written in Chinese.**
 
-Pair [perf-analysis](skills/perf-analysis/) for performance diagnosis with [perf-explore](skills/perf-explore/SKILL.md) for mechanism research and experiments.
+Use [`scripts/pex`](scripts/pex) to query and update the shared paper and experiment ledger. It requires Python 3.11+ and uses only the standard library.
 
 ```bash
 ./scripts/pex --help

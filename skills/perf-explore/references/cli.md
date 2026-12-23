@@ -1,0 +1,68 @@
+# perf-explore CLI
+
+Use [`scripts/pex`](../../../scripts/pex) to record papers and experiments in the shared ledger. It is the sole CLI entry point and requires Python 3.11+ with only the standard library. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
+
+**The final report must be written in Chinese.** Each new task includes the workflow and its reporting requirements.
+
+## Everyday use
+
+Run the examples from the repository root. From any other directory, invoke `scripts/pex` by absolute path. In the workflow, `pex` denotes an alias or function for this entry point. Put the global `--home` and `--db` options before the subcommand.
+
+```bash
+scripts/pex init
+scripts/pex query "cache bottleneck"
+scripts/pex paper --title "Paper title" --path /absolute/path/paper.pdf \
+  --subsystem cache --insight "Core mechanism, baseline differences, minimal change and conflicts" --survey-status reviewed
+scripts/pex start --id cache-study --title "Investigate a cache bottleneck" \
+  --goal "Diagnose residual stalls, then test the smallest change. Specify the actual budget." --worktree /absolute/path/worktree
+scripts/pex iterate --id cache-v1 --run cache-study --variant D2 \
+  --hypothesis "Partitioning reduces bank conflicts" --expect "Both replays/KI and CPI fall at representative points"
+scripts/pex update iteration cache-v1 --data @/absolute/path/result.json
+scripts/pex update run cache-study --data '{"status":"completed","lessons":"Applicable conditions, pitfalls and next steps"}'
+scripts/pex list papers --limit 100 --offset 0
+scripts/pex list iterations --run cache-study
+scripts/pex show runs cache-study
+scripts/pex stats
+```
+
+The nine subcommands are `init`, `stats`, `paper`, `start`, `iterate`, `update`, `list`, `query` and `show`. Run `scripts/pex <command> --help` for details. `init` initializes or checks the schema. Queries open an existing SQLite database in read-only mode.
+
+- `paper --path` copies a local paper to `papers/<sha256>.<ext>`, verifies the content, deduplicates by hash and records the source path. Omit `--path` for metadata alone. Link the returned paper ID to a run with `start --paper-id` or `update run --data`.
+- `start` records the run immediately and creates `runs/<id>/ai_task.md` with the full [workflow](workflow.md), actual home and database, run ID, goal, bottleneck and worktree. It leaves an existing task file intact.
+- Give each new variant a fresh ID and specify `iterate --parent <iteration-id>`. Runs also support `--parent`. Repeating an update with identical values creates no additional event.
+
+## Records and queries
+
+`--data` accepts a JSON object or `@/absolute/path/to/file.json`. Common fields include `bottleneck`, `hypothesis`, `root_cause`, `lessons`, `metrics`, `evidence`, `worktree`, `artifact_path` and `log_path`. Check `show` for the fields in each table. Updates replace entire JSON fields such as `metrics` and `evidence`. Read and merge the existing values first.
+
+Use absolute paths and UTC timestamps. Express gains as decimal fractions and use `null` for unmeasured values. Record the scope, baseline, candidate, seed, region of interest (ROI), sample points and weights.
+
+Valid statuses are `running`, `completed`, `promising`, `rejected` and `blocked`. A `completed` experiment has finished. Adoption requires separate acceptance evidence. Foreign keys and lineage checks prevent dangling references, parent iterations from other runs and cycles.
+
+`list` defaults to 100 rows per page. `query` defaults to 50 rows per table and searches text fields across papers, runs and iterations, including JSON summaries, metrics and paths to original evidence. Set `--limit` to 1–1000 and use `--offset` for pagination.
+
+## Repository and shared storage
+
+The [skill](../SKILL.md) links to the [workflow](workflow.md) and [case studies](cases.md), which explain the methodology and the limits of the evidence. [`scripts/pex`](../../../scripts/pex) invokes [cli.py](../scripts/cli.py) for commands and paper imports. [store.py](../scripts/store.py) manages SQLite and directory locks.
+
+The default shared home is `/nfs/home/share/perf-explore/`.
+
+```text
+exploration.sqlite3        papers, runs, iterations, events, imports (schema v2)
+papers/<sha256>.<ext>      Original papers and extracted text
+references/                Archived reports and evidence snapshots
+runs/<id>/ai_task.md       Exploration task with the embedded workflow
+```
+
+The `imports` table retains existing source receipts for compatibility with the shared schema. Routine commands write only core records and events. The ledger points to original simulation artifacts in place. The shared home holds the archived case references.
+
+Command-line options (`--home`, `--db`) take precedence over environment variables (`PERF_EXPLORE_HOME`, `PERF_EXPLORE_DB`), which take precedence over defaults. `--db` overrides only the database location. For temporary checks, isolate both paths under `~/.tmp`.
+
+```bash
+scripts/pex --home "$HOME/.tmp/perf-explore-isolated" \
+  --db "$HOME/.tmp/perf-explore-isolated/exploration.sqlite3" init
+```
+
+New shared directories use mode `2770` to inherit the group. Shared files use `0660`. SQLite uses a DELETE journal and `synchronous=FULL`. Each short-lived connection, including read-only queries, acquires the lock by atomically creating `<db>.lock/` and records its owner in `owner.json`. All clients must follow this protocol. Durability depends on atomic directory creation, cache coherence and durable writes on the shared filesystem.
+
+Lock acquisition fails after 30 seconds. Never take over a lock based on age. After a crash, verify that the owner PID has exited on the recorded host and that all clients have stopped using the lock. Then move the stale lock directory to `~/.tmp` and let the next write connection recover the SQLite rollback journal.

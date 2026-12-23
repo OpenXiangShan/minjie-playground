@@ -59,13 +59,13 @@ def payload(text):
 
 
 def parser():
-    p = argparse.ArgumentParser(description='共享论文与探索账本；默认 /nfs/home/share/perf-explore')
-    p.add_argument('--home', help='覆盖 PERF_EXPLORE_HOME')
-    p.add_argument('--db', help='覆盖 PERF_EXPLORE_DB')
+    p = argparse.ArgumentParser(description='Shared ledger for papers and runs (default /nfs/home/share/perf-explore)')
+    p.add_argument('--home', help='Override PERF_EXPLORE_HOME')
+    p.add_argument('--db', help='Override PERF_EXPLORE_DB')
     sub = p.add_subparsers(dest='command', required=True)
     sub.add_parser('init')
     sub.add_parser('stats')
-    paper = sub.add_parser('paper', help='登记/更新论文与核心洞察；本地 PDF 自动复制至共享库')
+    paper = sub.add_parser('paper', help='Record or update a paper and its key insight. Copy local PDFs to the shared library.')
     paper.add_argument('--id')
     paper.add_argument('--title', required=True)
     paper.add_argument('--path')
@@ -73,7 +73,7 @@ def parser():
     paper.add_argument('--subsystem')
     paper.add_argument('--survey-status')
     paper.add_argument('--data')
-    start = sub.add_parser('start', help='立项并即时入账，生成一份 ai_task.md')
+    start = sub.add_parser('start', help='Register a run immediately and generate ai_task.md')
     start.add_argument('--id')
     start.add_argument('--title', required=True)
     start.add_argument('--goal', required=True)
@@ -83,7 +83,7 @@ def parser():
     start.add_argument('--bottleneck')
     start.add_argument('--hypothesis')
     start.add_argument('--data')
-    iteration = sub.add_parser('iterate', help='创建一轮可证伪的实验；新变体使用新 id 和父轮 id')
+    iteration = sub.add_parser('iterate', help='Record a falsifiable experiment. Use a fresh ID and specify the parent for each new variant.')
     iteration.add_argument('--id')
     iteration.add_argument('--run', required=True)
     iteration.add_argument('--parent')
@@ -92,7 +92,7 @@ def parser():
     iteration.add_argument('--expect', required=True)
     iteration.add_argument('--status', choices=STATUSES)
     iteration.add_argument('--data')
-    update = sub.add_parser('update', help='部分字段更新；每次变化保留完整事件快照')
+    update = sub.add_parser('update', help='Update selected fields and save a full snapshot for each change')
     update.add_argument('kind', choices=('paper', 'run', 'iteration'))
     update.add_argument('id')
     update.add_argument('--data', required=True)
@@ -103,7 +103,7 @@ def parser():
     listing.add_argument('--run')
     listing.add_argument('--status')
     listing.add_argument('--subsystem')
-    query = sub.add_parser('query', help='跨论文、假设、经验、指标和原始证据路径检索')
+    query = sub.add_parser('query', help='Search papers, hypotheses, lessons, metrics and paths to original evidence')
     query.add_argument('query')
     query.add_argument('--limit', type=int, default=50)
     query.add_argument('--offset', type=int, default=0)
@@ -156,13 +156,14 @@ def main(argv=None):
             values.setdefault('artifact_path', str(directory))
             result = store.put('runs', values)
             task = directory / 'ai_task.md'
-            prompt = Path(__file__).parent / 'prompts' / 'ai_entrypoint.md'
-            entry = Path(__file__).resolve().parents[1] / 'pex'
+            skill = Path(__file__).resolve().parents[1]
+            prompt = skill / 'references' / 'workflow.md'
+            entry = skill.parents[1] / 'scripts' / 'pex'
             command = shlex.join([str(entry), '--home', str(store.home), '--db', str(store.path)])
             context = {k: result[k] for k in ('id', 'paper_id', 'parent_id', 'goal', 'bottleneck', 'hypothesis', 'worktree', 'artifact_path')}
-            content = (f'# {args.title}\n\n本任务已立项，继续更新 `{rid}`，不要再次 start。\n\n'
-                       f'数据库：`{store.path}`\n\n任务上下文：\n```json\n{encode(context)}\n```\n\n'
-                       f'先在 Bash 中绑定本文所有 pex 命令到实际账本：\n```bash\npex() {{ {command} "$@"; }}\n'
+            content = (f'# {args.title}\n\nContinue updating the registered run `{rid}`. Do not call `start` again.\n\n'
+                       f'The ledger is stored at `{store.path}`.\n\n## Task context\n\n```json\n{encode(context)}\n```\n\n'
+                       f'Run this in Bash first so every `pex` command uses this ledger.\n\n```bash\npex() {{ {command} "$@"; }}\n'
                        f'pex show runs {shlex.quote(rid)}\npex query {shlex.quote(args.bottleneck or args.title)}\n```\n\n')
             content += prompt.read_text()
             if not task.exists():

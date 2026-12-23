@@ -4,5 +4,5 @@ import os
 from pathlib import Path
 import sys
 
-entry = Path(__file__).resolve().parent / 'perf-explore' / 'cli.py'
+entry = Path(__file__).resolve().parents[1] / 'skills' / 'perf-explore' / 'scripts' / 'cli.py'
 os.execv(sys.executable, [sys.executable, '-B', str(entry), *sys.argv[1:]])
