@@ -2,7 +2,7 @@
 
 These cases summarize archived experiments reviewed without rerunning microarchitecture simulations. The original papers and extracted text in `/nfs/home/share/perf-explore/papers/` were verified by SHA-256. Reports and evidence snapshots in `/nfs/home/share/perf-explore/references/` retain their original contents. Treat historical paths inside those documents as provenance only.
 
-Search structured summaries with `pex query`. Follow `artifact_path` and `log_path` in the ledger to inspect the original implementations and simulation logs. Each result applies only to its historical scope. It provides no fresh acceptance evidence or authorization to enable a feature in RTL.
+Search structured summaries with `skills/perf-explore/scripts/cli.py query "Clean-First"` from the repository root. Follow `artifact_path` and `log_path` in the ledger to inspect the original implementations and simulation logs. Each result applies only to its historical scope. It provides no fresh acceptance evidence or authorization to enable a feature in RTL.
 
 | Sources reviewed | Evidence and reasoning | How to apply the lesson |
 |---|---|---|

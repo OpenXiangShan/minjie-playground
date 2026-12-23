@@ -1,4 +1,5 @@
-"""One command surface; no agent, scheduler, or simulation orchestration layer."""
+#!/usr/bin/env python3
+"""Record papers and experiments in the shared exploration ledger."""
 import argparse
 import hashlib
 import json
@@ -12,6 +13,9 @@ import sqlite3
 import sys
 import tempfile
 import uuid
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
 
 from store import STATUSES, TABLES, Store, encode, shared_dir
 
@@ -59,7 +63,9 @@ def payload(text):
 
 
 def parser():
-    p = argparse.ArgumentParser(description='Shared ledger for papers and runs (default /nfs/home/share/perf-explore)')
+    p = argparse.ArgumentParser(
+        prog='skills/perf-explore/scripts/cli.py',
+        description='Shared ledger for papers and runs (default /nfs/home/share/perf-explore)')
     p.add_argument('--home', help='Override PERF_EXPLORE_HOME')
     p.add_argument('--db', help='Override PERF_EXPLORE_DB')
     sub = p.add_subparsers(dest='command', required=True)
@@ -156,15 +162,15 @@ def main(argv=None):
             values.setdefault('artifact_path', str(directory))
             result = store.put('runs', values)
             task = directory / 'ai_task.md'
-            skill = Path(__file__).resolve().parents[1]
-            prompt = skill / 'references' / 'workflow.md'
-            entry = skill.parents[1] / 'scripts' / 'pex'
+            entry = Path(__file__).resolve()
+            prompt = entry.parents[1] / 'references' / 'workflow.md'
             command = shlex.join([str(entry), '--home', str(store.home), '--db', str(store.path)])
             context = {k: result[k] for k in ('id', 'paper_id', 'parent_id', 'goal', 'bottleneck', 'hypothesis', 'worktree', 'artifact_path')}
             content = (f'# {args.title}\n\nContinue updating the registered run `{rid}`. Do not call `start` again.\n\n'
                        f'The ledger is stored at `{store.path}`.\n\n## Task context\n\n```json\n{encode(context)}\n```\n\n'
-                       f'Run this in Bash first so every `pex` command uses this ledger.\n\n```bash\npex() {{ {command} "$@"; }}\n'
-                       f'pex show runs {shlex.quote(rid)}\npex query {shlex.quote(args.bottleneck or args.title)}\n```\n\n')
+                       'Run this Bash block from any directory to use `ledger` with the registered home and database.\n\n```bash\n'
+                       f'ledger() {{ {command} "$@"; }}\n'
+                       f'ledger show runs {shlex.quote(rid)}\nledger query {shlex.quote(args.bottleneck or args.title)}\n```\n\n')
             content += prompt.read_text()
             if not task.exists():
                 task.write_text(content)

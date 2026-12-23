@@ -6,9 +6,11 @@ Find a reproducible net performance gain that can be implemented on the current 
 
 ## Check prior work before framing the question
 
+In a generated task, use the Bash function `ledger` defined above. Otherwise, replace `ledger` in the examples with `skills/perf-explore/scripts/cli.py` from the repository root or its absolute path from another directory. Set `run` to your run ID and replace `/absolute/path` with the directory containing your JSON files.
+
 1. Inspect `git status --short --branch`, `git worktree list --porcelain`, current tasks and active controllers. Protect uncommitted work. If isolation is needed, create a worktree on a conventionally named branch. Keep temporary files under `~/.tmp`. Never simulate on node033 or node035. Use the target repository's resource admission tools for remote execution.
-2. Run `pex query "target module, bottleneck or mechanism"`. Search separately for relevant papers, similar negative results, representative workloads and the current baseline revision. Use `pex show runs <id>` and `pex show iterations <id>` to locate originals via `artifact_path`, `log_path` and absolute paths in the evidence. Read the evidence and its applicability conditions first. Treat results from older baselines or different configurations as leads only. The shared home defaults to `/nfs/home/share/perf-explore`. When working from a generated task, use the database bound to that task. The ledger stores structured summaries and leaves raw simulation logs and CSV files in place.
-3. If the task specifies a run ID, use `pex show runs <run>` and keep updating that run. Otherwise, register it immediately with `pex start --id <run> --title "Research question" --goal "Objective and budget" --worktree <absolute-path>`. Save the returned ID and task file path. Keep the objective, known constraints and open questions in that task file to avoid duplicate plans.
+2. Run `ledger query "target module, bottleneck or mechanism"`. Search separately for relevant papers, similar negative results, representative workloads and the current baseline revision. Use `ledger show runs <id>` and `ledger show iterations <id>` to locate originals via `artifact_path`, `log_path` and absolute paths in the evidence. Read the evidence and its applicability conditions first. Treat results from older baselines or different configurations as leads only. The shared home defaults to `/nfs/home/share/perf-explore`. When working from a generated task, use the database bound to that task. The ledger stores structured summaries and leaves raw simulation logs and CSV files in place.
+3. If the task specifies a run ID, use `ledger show runs <run>` and keep updating that run. Otherwise, register it immediately with `ledger start --id <run> --title "Research question" --goal "Objective and budget" --worktree <absolute-path>`. Save the returned ID and task file path. Keep the objective, known constraints and open questions in that task file to avoid duplicate plans.
 
 ## Identify the bottleneck and estimate the headroom
 
@@ -22,7 +24,7 @@ Before choosing a paper, identify the operation that costs cycles on the critica
 Record the profile, headroom estimate and critical-path hypothesis in the current run.
 
 ```bash
-pex update run <run> --data @/absolute/path/diagnosis.json
+ledger update run "$run" --data @/absolute/path/diagnosis.json
 ```
 
 The JSON object can include `bottleneck`, `hypothesis`, `root_cause`, `lessons`, `metrics`, `log_path` and `artifact_path`. Record each change of stage immediately, even while the report is pending.
@@ -36,7 +38,7 @@ Read the original paper and the current implementation. Address four questions.
 3. **Smallest viable change.** Reuse existing state, feedback and interfaces. Implement one independently switchable mechanism, disabled by default with baseline-equivalent behavior. Drop a mechanism if its required trigger is absent from the source contract. Rewrite it if the idea is useful but the structure is expensive. Label paper reproductions, XiangShan adaptations and original simplifications or hybrids separately.
 4. **Interference and cost.** How could prediction or prefetching interact with replacement, downstream queues, bandwidth, dirty writebacks and training routes? Does the gain survive finite capacity, lookup latency and port limits? Report logical state bits, synthesized power, performance and area (PPA), and achieved frequency separately.
 
-Record the insight with `pex paper --title "Paper title" --path <PDF> --subsystem <module> --insight "Core mechanism, applicability, MVP and conflicts" --survey-status reviewed`. If the original is unavailable, identify the source you used. Metadata alone does not establish a full-text review. Link the returned paper ID to the current run. A simpler design or hybrid derived from the paper is appropriate if the new hypothesis is testable.
+Record the insight with `ledger paper --title "Paper title" --path <PDF> --subsystem <module> --insight "Core mechanism, applicability, MVP and conflicts" --survey-status reviewed`. If the original is unavailable, identify the source you used. Metadata alone does not establish a full-text review. Link the returned paper ID to the current run. A simpler design or hybrid derived from the paper is appropriate if the new hypothesis is testable.
 
 Use the adaptation table below to compare three options (keep, drop or rewrite). Implement the option that best distinguishes between competing explanations. Update the table after each experiment to keep the research question in focus.
 
@@ -56,7 +58,8 @@ Use these examples to select experiments. Set acceptance criteria for the curren
 Before implementation, record the immediate parent, current bottleneck, one primary hypothesis, variant changes, expected signals and denominators, a falsifying observation, key positive and negative cases, and the budget limit. For example, limiting unproductive dispatches should reduce removals caused by a full queue per thousand instructions (KI) and lower CPI at heavily weighted points. If dispatches decline but critical stalls remain unchanged, the evidence weighs against this being the main bottleneck.
 
 ```bash
-pex iterate --id <iteration> --run <run> --variant <variant> \
+# Set iteration to a fresh ID and variant to the name of the design under test.
+ledger iterate --id "$iteration" --run "$run" --variant "$variant" \
   --hypothesis "Falsifiable explanation of the mechanism" --expect "Expected metrics, counterexamples and validation scope"
 # For the next variant, use a fresh ID and add --parent <iteration> to preserve lineage.
 ```
@@ -99,12 +102,12 @@ Avoid random parameter changes without a diagnosed cause. Use a first regression
 
 ## Record progress and validate the result
 
-Update the ledger at registration, during execution, after each iteration, when identifying a root cause or choosing the next step, and at the final decision or stop. While a batch runs, record the number of completed points, current scope, log paths and blockers. Never present a partial sample as a full result. Read back each update with `pex show`. Check the latest history and reuse successful points before the next iteration.
+Update the ledger at registration, during execution, after each iteration, when identifying a root cause or choosing the next step, and at the final decision or stop. While a batch runs, record the number of completed points, current scope, log paths and blockers. Never present a partial sample as a full result. Read back each update with `ledger show`. Check the latest history and reuse successful points before the next iteration.
 
 Use `running` for work in progress, `completed` for a finished experiment, `promising` for a candidate worth pursuing, `rejected` for a deliberate stop and `blocked` for work that cannot proceed. A completed experiment still needs a separate adoption decision.
 
 ```bash
-pex update iteration <iteration> --data @/absolute/path/result.json
+ledger update iteration "$iteration" --data @/absolute/path/result.json
 ```
 
 Use the following result structure as a guide. Express ratios as decimal fractions and use `null` for unmeasured values.
@@ -132,4 +135,4 @@ Expand to the full predefined scope and independently recompute the results. Ret
 
 **The final report must be written in Chinese.** Deliver one Markdown document. Explain what changed, which controls were used, where performance improved or regressed, what the evidence and cost estimates establish, and whether further work is worthwhile.
 
-Update the run status, conclusion, lessons and final artifact path. Verify that `pex query "key failure or successful mechanism"` finds the result. Maintain a single conclusion in the report and its ledger record.
+Update the run status, conclusion, lessons and final artifact path. Verify that `ledger query "key failure or successful mechanism"` finds the result. Maintain a single conclusion in the report and its ledger record.

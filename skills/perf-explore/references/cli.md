@@ -1,31 +1,31 @@
 # perf-explore CLI
 
-Use [`scripts/pex`](../../../scripts/pex) to record papers and experiments in the shared ledger. It is the sole CLI entry point and requires Python 3.11+ with only the standard library. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
+Use [`skills/perf-explore/scripts/cli.py`](../scripts/cli.py) to record papers and experiments in the shared ledger. The CLI requires Python 3.11+ and uses only the standard library. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
 
 **The final report must be written in Chinese.** Each new task includes the workflow and its reporting requirements.
 
 ## Everyday use
 
-Run the examples from the repository root. From any other directory, invoke `scripts/pex` by absolute path. In the workflow, `pex` denotes an alias or function for this entry point. Put the global `--home` and `--db` options before the subcommand.
+Run the examples from the repository root. From any other directory, invoke the script by absolute path. It loads `store.py` from its own directory without creating a local `__pycache__`. Put the global `--home` and `--db` options before the subcommand.
 
 ```bash
-scripts/pex init
-scripts/pex query "cache bottleneck"
-scripts/pex paper --title "Paper title" --path /absolute/path/paper.pdf \
+skills/perf-explore/scripts/cli.py init
+skills/perf-explore/scripts/cli.py query "cache bottleneck"
+skills/perf-explore/scripts/cli.py paper --title "Paper title" --path /absolute/path/paper.pdf \
   --subsystem cache --insight "Core mechanism, baseline differences, minimal change and conflicts" --survey-status reviewed
-scripts/pex start --id cache-study --title "Investigate a cache bottleneck" \
+skills/perf-explore/scripts/cli.py start --id cache-study --title "Investigate a cache bottleneck" \
   --goal "Diagnose residual stalls, then test the smallest change. Specify the actual budget." --worktree /absolute/path/worktree
-scripts/pex iterate --id cache-v1 --run cache-study --variant D2 \
+skills/perf-explore/scripts/cli.py iterate --id cache-v1 --run cache-study --variant D2 \
   --hypothesis "Partitioning reduces bank conflicts" --expect "Both replays/KI and CPI fall at representative points"
-scripts/pex update iteration cache-v1 --data @/absolute/path/result.json
-scripts/pex update run cache-study --data '{"status":"completed","lessons":"Applicable conditions, pitfalls and next steps"}'
-scripts/pex list papers --limit 100 --offset 0
-scripts/pex list iterations --run cache-study
-scripts/pex show runs cache-study
-scripts/pex stats
+skills/perf-explore/scripts/cli.py update iteration cache-v1 --data @/absolute/path/result.json
+skills/perf-explore/scripts/cli.py update run cache-study --data '{"status":"completed","lessons":"Applicable conditions, pitfalls and next steps"}'
+skills/perf-explore/scripts/cli.py list papers --limit 100 --offset 0
+skills/perf-explore/scripts/cli.py list iterations --run cache-study
+skills/perf-explore/scripts/cli.py show runs cache-study
+skills/perf-explore/scripts/cli.py stats
 ```
 
-The nine subcommands are `init`, `stats`, `paper`, `start`, `iterate`, `update`, `list`, `query` and `show`. Run `scripts/pex <command> --help` for details. `init` initializes or checks the schema. Queries open an existing SQLite database in read-only mode.
+The nine subcommands are `init`, `stats`, `paper`, `start`, `iterate`, `update`, `list`, `query` and `show`. Run `skills/perf-explore/scripts/cli.py <command> --help` for details. `init` initializes or checks the schema. Queries open an existing SQLite database in read-only mode.
 
 - `paper --path` copies a local paper to `papers/<sha256>.<ext>`, verifies the content, deduplicates by hash and records the source path. Omit `--path` for metadata alone. Link the returned paper ID to a run with `start --paper-id` or `update run --data`.
 - `start` records the run immediately and creates `runs/<id>/ai_task.md` with the full [workflow](workflow.md), actual home and database, run ID, goal, bottleneck and worktree. It leaves an existing task file intact.
@@ -43,7 +43,7 @@ Valid statuses are `running`, `completed`, `promising`, `rejected` and `blocked`
 
 ## Repository and shared storage
 
-The [skill](../SKILL.md) links to the [workflow](workflow.md) and [case studies](cases.md), which explain the methodology and the limits of the evidence. [`scripts/pex`](../../../scripts/pex) invokes [cli.py](../scripts/cli.py) for commands and paper imports. [store.py](../scripts/store.py) manages SQLite and directory locks.
+The [skill](../SKILL.md) links to the [workflow](workflow.md) and [case studies](cases.md), which explain the methodology and the limits of the evidence. [cli.py](../scripts/cli.py) handles commands and paper imports. [store.py](../scripts/store.py) manages SQLite and directory locks.
 
 The default shared home is `/nfs/home/share/perf-explore/`.
 
@@ -59,7 +59,7 @@ The `imports` table retains existing source receipts for compatibility with the 
 Command-line options (`--home`, `--db`) take precedence over environment variables (`PERF_EXPLORE_HOME`, `PERF_EXPLORE_DB`), which take precedence over defaults. `--db` overrides only the database location. For temporary checks, isolate both paths under `~/.tmp`.
 
 ```bash
-scripts/pex --home "$HOME/.tmp/perf-explore-isolated" \
+skills/perf-explore/scripts/cli.py --home "$HOME/.tmp/perf-explore-isolated" \
   --db "$HOME/.tmp/perf-explore-isolated/exploration.sqlite3" init
 ```
 

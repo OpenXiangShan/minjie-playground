@@ -124,7 +124,7 @@ class Store:
             if readonly:
                 conn.execute('PRAGMA query_only=ON')
                 if conn.execute('PRAGMA journal_mode').fetchone()[0] != 'delete':
-                    raise ValueError('Expected DELETE journal; initialize with pex init')
+                    raise ValueError('Expected DELETE journal. Run the init subcommand.')
             else:
                 conn.execute('PRAGMA journal_mode=DELETE')
             conn.execute('PRAGMA synchronous=FULL')
