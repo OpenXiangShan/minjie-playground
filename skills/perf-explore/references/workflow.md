@@ -135,7 +135,9 @@ Expand to the full predefined scope and independently recompute the results. Ret
 
 ## Final report
 
-**The final report must be written in Chinese.** Write one standalone Markdown document about the paper and the microarchitecture experiments. Keep PR reviews, tool trials and workflow feedback out of it. Default to `runs/<id>/report.md` and record the absolute report path in the run's `artifact_path`. Open with a short decision summary, then include all four parts below.
+**The final report must be written in Chinese.** Keep performance counter names, simulator stat names, hardware and TEA/DIP event and state identifiers, register names and configuration parameter names in their original English form. Do not translate these identifiers into Chinese in prose, tables or diagrams. Match the spelling and case in the raw statistics or source code.
+
+Write one standalone Markdown document about the paper and the microarchitecture experiments. Keep PR reviews, tool trials and workflow feedback out of it. Default to `runs/<id>/report.md` and record the absolute report path in the run's `artifact_path`. Open with a short decision summary, then include all four parts below.
 
 ### Part 1: Paper overview and summary
 

@@ -2,7 +2,7 @@
 
 Use [`skills/perf-explore/scripts/cli.py`](../scripts/cli.py) to record papers and experiments in the shared ledger. The CLI requires Python 3.11+ and uses only the standard library. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
 
-**The final report must be written in Chinese.** Follow the [four-part report format](workflow.md#final-report). Both `0.3cov` and `1.0cov` require the target repository's standard CI workflow.
+**The final report must be written in Chinese.** Preserve the original English names of performance counters, simulator stats, hardware and TEA/DIP events and states, registers and configuration parameters. Follow the [four-part report format](workflow.md#final-report). Both `0.3cov` and `1.0cov` require the target repository's standard CI workflow.
 
 Check that the node mounts `/nfs/home/share/perf-explore`. Even read-only queries create a directory lock beside the SQLite file and need write access there. For a read-only mount, copy a consistent snapshot taken while the ledger is idle to a writable directory under `~/.tmp`. Point both `PERF_EXPLORE_HOME` and `PERF_EXPLORE_DB` at the local directory and database, then use only read commands.
 

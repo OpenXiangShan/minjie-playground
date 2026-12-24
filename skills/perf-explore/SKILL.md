@@ -5,7 +5,7 @@ description: Evaluate whether a paper's microarchitectural mechanism improves ne
 
 # perf-explore
 
-**The final report must be written in Chinese.** Follow the [four-part format](references/workflow.md#final-report) in a standalone Markdown document covering the paper, results and hardware costs, individual mechanisms with ablations, and future directions. Record the conclusion in the ledger and leave adoption to a separate decision.
+**The final report must be written in Chinese.** Preserve the original English names of performance counters, simulator stats, hardware and TEA/DIP events and states, registers and configuration parameters. Follow the [four-part format](references/workflow.md#final-report) in a standalone Markdown document covering the paper, results and hardware costs, individual mechanisms with ablations, and future directions. Record the conclusion in the ledger and leave adoption to a separate decision.
 
 **`0.3cov` and `1.0cov` evaluations must be run through CI.** Use the target repository's standard CI workflow. Record the run ID or URL and raw CI artifacts in the report and each iteration's `evidence.ci_run`. Local screening cannot support a formal coverage claim.
 
