@@ -1,6 +1,9 @@
 import argparse
+import gzip
 import os
+import re
 import subprocess
+from pathlib import Path
 
 from generate_checkpoint import load_qemu_paths
 from generate_checkpoint import load_nemu_paths
@@ -9,6 +12,8 @@ from generate_checkpoint import profiling_log_dir
 from generate_checkpoint import profiling_stage_name
 from generate_checkpoint import QEMU_CPU
 from generate_checkpoint import resolve_qemu_memory
+from generate_checkpoint import validate_stage_logs
+from generate_checkpoint import validate_workload
 
 
 CHECKPOINT_FORMAT = "zstd"
@@ -80,6 +85,25 @@ def build_qemu_profiling_command(*,
     ]
 
 
+def validate_bbv(path: Path) -> None:
+    field_pattern = re.compile(r":[1-9][0-9]*:[1-9][0-9]*")
+    with gzip.open(path, "rt", encoding="ascii") as stream:
+        rows = 0
+        for rows, line in enumerate(stream, 1):
+            fields = line[1:].split()
+            if (not line.startswith("T") or not fields or
+                    any(not field_pattern.fullmatch(field)
+                        for field in fields)):
+                raise ValueError(f"invalid BBV at {path}, row {rows}")
+        if not rows:
+            raise ValueError(f"empty BBV: {path}")
+
+
+def validate_profiling(archive_root: str, workload: str, copies: int) -> None:
+    validate_stage_logs(profiling_log_dir(archive_root, workload), "profiling", copies)
+    validate_bbv(Path(profiling_dir(archive_root, workload)) / "simpoint_bbv.gz")
+
+
 def run_profiling_step(*,
                        archive_root: str,
                        workload: str,
@@ -121,10 +145,13 @@ def run_profiling_step(*,
             mem_bind=mem_bind,
         )
 
+    (Path(profiling_dir(archive_root, workload)) / "simpoint_bbv.gz").unlink(missing_ok=True)
     with open(out_log, "w", encoding="utf-8") as out, open(
             err_log, "w", encoding="utf-8") as err:
         proc = subprocess.Popen(command, stdout=out, stderr=err)
         proc.wait()
+    if proc.returncode == 0:
+        validate_profiling(archive_root, workload, copies)
     return proc.returncode
 
 
@@ -143,6 +170,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_arg_parser().parse_args()
+    validate_workload(args.workload_bin, args.copies)
     return run_profiling_step(
         archive_root=args.archive_root,
         workload=args.workload,
