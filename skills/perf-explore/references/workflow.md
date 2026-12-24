@@ -141,6 +141,8 @@ Write one standalone Markdown document about the paper and the microarchitecture
 
 Open with a brief blockquote summarizing the decision, key results and evidence limits. Separate the four parts below with horizontal rules. Use bold lead-ins and compact tables for quick reading. Prefer Mermaid diagrams and charts to long explanations.
 
+See the [Chinese IP-CaT report](report-example.md) for an example of the four-part structure, concise prose, Mermaid charts and original English counter names. Its results are specific to that experiment. Use the current run's measurements and replace the placeholder paths with actual artifact paths.
+
 Keep per-input and per-checkpoint tables, verbose audit logs, SHA-256 hashes, host lists and long reproduction scripts in the evidence directory or ledger. End with a brief index of artifacts, CI status and reproduction instructions.
 
 ### Part 1: Paper overview and summary
