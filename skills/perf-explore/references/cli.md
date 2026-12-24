@@ -2,7 +2,9 @@
 
 Use [`skills/perf-explore/scripts/cli.py`](../scripts/cli.py) to record papers and experiments in the shared ledger. The CLI requires Python 3.11+ and uses only the standard library. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
 
-**The final report must be written in Chinese.** Each new task includes the workflow and its reporting requirements.
+**The final report must be written in Chinese.** Follow the [four-part report format](workflow.md#final-report). Both `0.3cov` and `1.0cov` require the target repository's standard CI workflow.
+
+Check that the node mounts `/nfs/home/share/perf-explore`. Even read-only queries create a directory lock beside the SQLite file and need write access there. For a read-only mount, copy a consistent snapshot taken while the ledger is idle to a writable directory under `~/.tmp`. Point both `PERF_EXPLORE_HOME` and `PERF_EXPLORE_DB` at the local directory and database, then use only read commands.
 
 ## Everyday use
 
@@ -33,7 +35,15 @@ The nine subcommands are `init`, `stats`, `paper`, `start`, `iterate`, `update`,
 
 ## Records and queries
 
-`--data` accepts a JSON object or `@/absolute/path/to/file.json`. Common fields include `bottleneck`, `hypothesis`, `root_cause`, `lessons`, `metrics`, `evidence`, `worktree`, `artifact_path` and `log_path`. Check `show` for the fields in each table. Updates replace entire JSON fields such as `metrics` and `evidence`. Read and merge the existing values first.
+`update` accepts a JSON object or `@/absolute/path/to/file.json` via `--data`. Use **`provenance` for runs** and **`evidence` for iterations**.
+
+| Table | Writable fields for `update` |
+| --- | --- |
+| `papers` | `title`, `local_path`, `insight`, `subsystem`, `survey_status`, `metadata` |
+| `runs` | `paper_id`, `parent_id`, `title`, `goal`, `bottleneck`, `hypothesis`, `status`, `root_cause`, `lessons`, `worktree`, `artifact_path`, `log_path`, `metrics`, `provenance` |
+| `iterations` | `parent_id`, `variant`, `hypothesis`, `expected_observation`, `bottleneck`, `status`, `root_cause`, `lessons`, `worktree`, `artifact_path`, `log_path`, `metrics`, `evidence` |
+
+IDs, iteration membership (`run_id`) and timestamps are fixed or managed by the ledger. `show` returns JSON fields with the `_json` suffix. Read, decode and merge those fields before updating them because each update replaces the entire field. Store the CI run ID or URL and raw artifact locations under the iteration's `evidence.ci_run`. Use `null` there for local screening.
 
 Use absolute paths and UTC timestamps. Express gains as decimal fractions and use `null` for unmeasured values. Record the scope, baseline, candidate, seed, region of interest (ROI), sample points and weights.
 

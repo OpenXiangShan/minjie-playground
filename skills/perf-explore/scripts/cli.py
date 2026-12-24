@@ -20,6 +20,16 @@ if __name__ == '__main__':
 from store import STATUSES, TABLES, Store, encode, shared_dir
 
 
+UPDATE_FIELDS = """Writable --data fields by table
+  papers: title, local_path, insight, subsystem, survey_status, metadata
+  runs: paper_id, parent_id, title, goal, bottleneck, hypothesis, status,
+        root_cause, lessons, worktree, artifact_path, log_path, metrics, provenance
+  iterations: parent_id, variant, hypothesis, expected_observation, bottleneck,
+              status, root_cause, lessons, worktree, artifact_path, log_path,
+              metrics, evidence
+Use provenance for runs and evidence for iterations."""
+
+
 def sha256(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -98,7 +108,8 @@ def parser():
     iteration.add_argument('--expect', required=True)
     iteration.add_argument('--status', choices=STATUSES)
     iteration.add_argument('--data')
-    update = sub.add_parser('update', help='Update selected fields and save a full snapshot for each change')
+    update = sub.add_parser('update', help='Update selected fields and save a full snapshot for each change',
+                            description=UPDATE_FIELDS, formatter_class=argparse.RawDescriptionHelpFormatter)
     update.add_argument('kind', choices=('paper', 'run', 'iteration'))
     update.add_argument('id')
     update.add_argument('--data', required=True)
@@ -188,8 +199,11 @@ def main(argv=None):
             result = store.put('iterations', values)
         elif args.command == 'update':
             table = dict(paper='papers', run='runs', iteration='iterations')[args.kind]
-            store.show(table, args.id)
+            record = store.show(table, args.id)
             values = payload(args.data)
+            unknown = values.keys() - record.keys()
+            if unknown:
+                raise ValueError(f'Unknown fields for {table}: {sorted(unknown)}\n{UPDATE_FIELDS}')
             if 'id' in values and values['id'] != args.id:
                 raise ValueError('Cannot change record id')
             values['id'] = args.id

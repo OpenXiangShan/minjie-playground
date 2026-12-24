@@ -1,6 +1,8 @@
 # Autonomous microarchitecture exploration
 
-**The final report must be written in Chinese.** Deliver a single Markdown report covering the exploration and analysis.
+**The final report must be written in Chinese.** Use the [four-part format](#final-report).
+
+**`0.3cov` and `1.0cov` evaluations must be run through CI.** Use the target repository's standard CI workflow for every baseline and candidate supporting a formal comparison. Record each CI run ID or URL and links or absolute paths to its raw artifacts in both the report and the corresponding iteration's `evidence.ci_run`. Local runs on representative subsets are useful for screening. Even a local replay of the entire checkpoint list cannot establish a formal CI result.
 
 Find a reproducible net performance gain that can be implemented on the current XiangShan, GEM5 or RTL baseline. Propose explanations, seek counterexamples and design experiments whose results can change the next decision. Respect the user's goals, budget and authorization. Apply this workflow to prefetching, replacement, branch prediction, the front end, the load/store unit, memory dependence prediction, scheduling and back-end execution. Case-specific parameters and historical gains apply only to their original settings.
 
@@ -133,6 +135,26 @@ Expand to the full predefined scope and independently recompute the results. Ret
 
 ## Final report
 
-**The final report must be written in Chinese.** Deliver one Markdown document. Explain what changed, which controls were used, where performance improved or regressed, what the evidence and cost estimates establish, and whether further work is worthwhile.
+**The final report must be written in Chinese.** Write one standalone Markdown document about the paper and the microarchitecture experiments. Keep PR reviews, tool trials and workflow feedback out of it. Default to `runs/<id>/report.md` and record the absolute report path in the run's `artifact_path`. Open with a short decision summary, then include all four parts below.
+
+### Part 1: Paper overview and summary
+
+Describe the microarchitectural problem, the key insight and how the design works. Identify the paper's simulator, baseline and workloads. Compare those assumptions with the current XiangShan baseline and explain where the mechanism applies and where it may fail.
+
+### Part 2: Experimental results comparison, area estimate, and timing/implementation risks
+
+- Base formal performance conclusions only on CI runs of `0.3cov` or `1.0cov`. Cite the CI run IDs or URLs, raw logs, configuration, checkpoint list, weights, statistics and score artifacts. If CI is unavailable, label the results as subset or non-CI screening, set `evidence.ci_run` to `null`, explain the blocker and give the steps to rerun through CI. Leave the formal conclusion pending.
+- Tabulate every workload's baseline and variant score, weighted IPC or CPI and deltas. Retain gains and regressions. Include a per-workload chart, the weighted or geometric aggregate, its formula, completion counts, controls and any missing points. State revisions, settings, seed, warmup, ROI, weights and correctness checks.
+- Estimate state bits, table entries, SRAM/CAM storage, added logic and wiring. Assess timing and critical paths, port contention, power, coherence and recovery. Separate source counts and measurements from estimates and unverified risks.
+
+### Part 3: Detailed mechanism breakdown
+
+Give each implemented mechanism its own subsection. Explain its trigger, data and control flow, code location and switch. Explicitly label every adaptation, filter or guard absent from the paper with the Chinese equivalent of **[Not in paper]** and explain why it was added.
+
+For each mechanism, include a Mermaid or ASCII diagram and measured ablation or incremental performance data against the baseline and immediate parent. Show gains and losses, relate them to counters, and distinguish evidence from hypotheses. If only a joint effect is measured, report that limitation and obtain the missing ablation before attributing individual effects.
+
+### Part 4: Future directions
+
+Tie each proposed experiment to a measured cause, unresolved bottleneck or limitation. Specify prerequisites, expected signals and the criteria for continuing or stopping.
 
 Update the run status, conclusion, lessons and final artifact path. Verify that `ledger query "key failure or successful mechanism"` finds the result. Maintain a single conclusion in the report and its ledger record.
