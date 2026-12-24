@@ -137,7 +137,11 @@ Expand to the full predefined scope and independently recompute the results. Ret
 
 **The final report must be written in Chinese.** Keep performance counter names, simulator stat names, hardware and TEA/DIP event and state identifiers, register names and configuration parameter names in their original English form. Do not translate these identifiers into Chinese in prose, tables or diagrams. Match the spelling and case in the raw statistics or source code.
 
-Write one standalone Markdown document about the paper and the microarchitecture experiments. Keep PR reviews, tool trials and workflow feedback out of it. Default to `runs/<id>/report.md` and record the absolute report path in the run's `artifact_path`. Open with a short decision summary, then include all four parts below.
+Write one standalone Markdown document about the paper and the microarchitecture experiments. Keep PR reviews, tool trials and workflow feedback out of it. Default to `runs/<id>/report.md` and record the absolute report path in the run's `artifact_path`.
+
+Open with a brief blockquote summarizing the decision, key results and evidence limits. Separate the four parts below with horizontal rules. Use bold lead-ins and compact tables for quick reading. Prefer Mermaid diagrams and charts to long explanations.
+
+Keep per-input and per-checkpoint tables, verbose audit logs, SHA-256 hashes, host lists and long reproduction scripts in the evidence directory or ledger. End with a brief index of artifacts, CI status and reproduction instructions.
 
 ### Part 1: Paper overview and summary
 
@@ -146,7 +150,7 @@ Describe the microarchitectural problem, the key insight and how the design work
 ### Part 2: Experimental results comparison, area estimate, and timing/implementation risks
 
 - Base formal performance conclusions only on CI runs of `0.3cov` or `1.0cov`. Cite the CI run IDs or URLs, raw logs, configuration, checkpoint list, weights, statistics and score artifacts. If CI is unavailable, label the results as subset or non-CI screening, set `evidence.ci_run` to `null`, explain the blocker and give the steps to rerun through CI. Leave the formal conclusion pending.
-- Tabulate every workload's baseline and variant score, weighted IPC or CPI and deltas. Retain gains and regressions. Include a per-workload chart, the weighted or geometric aggregate, its formula, completion counts, controls and any missing points. State revisions, settings, seed, warmup, ROI, weights and correctness checks.
+- Use one row per benchmark for baseline and variant scores, weighted IPC or CPI and deltas. For example, group all 29 SPEC CPU2006 benchmarks by INT and FP, with group and overall summary rows. Highlight gains and regressions in a chart. Include the weighted or geometric aggregate, its formula, completion counts, controls and any missing points. State revisions, settings, seed, warmup, ROI, weights and correctness checks.
 - Estimate state bits, table entries, SRAM/CAM storage, added logic and wiring. Assess timing and critical paths, port contention, power, coherence and recovery. Separate source counts and measurements from estimates and unverified risks.
 
 ### Part 3: Detailed mechanism breakdown
