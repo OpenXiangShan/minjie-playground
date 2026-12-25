@@ -2,7 +2,7 @@
 
 Use [`skills/perf-explore/scripts/cli.py`](../scripts/cli.py) to record papers and experiments in the shared ledger. The CLI requires Python 3.11+ and uses only the standard library. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
 
-**The final report must be written in Chinese.** Preserve the original English names of performance counters, simulator stats, hardware and TEA/DIP events and states, registers and configuration parameters. Follow the [four-part report format](workflow.md#final-report). Both `0.3cov` and `1.0cov` require the target repository's standard CI workflow.
+**The final report must be written in Chinese.** Preserve the original English names of performance counters, simulator stats, hardware and TEA/DIP events and states, registers and configuration parameters. Follow the [four-part report format](workflow.md#final-report). Use the complete `0.3cov` score as the standard exploration performance metric (prefer standard CI; compliant-node local runs with the repository's official runner and scorer are accepted with `evidence.ci_run: null`). Full `1.0cov` evaluations still require the target repository's standard CI workflow.
 
 Check that the node mounts `/nfs/home/share/perf-explore`. Even read-only queries create a directory lock beside the SQLite file and need write access there. For a read-only mount, copy a consistent snapshot taken while the ledger is idle to a writable directory under `~/.tmp`. Point both `PERF_EXPLORE_HOME` and `PERF_EXPLORE_DB` at the local directory and database, then use only read commands.
 
@@ -43,7 +43,7 @@ The nine subcommands are `init`, `stats`, `paper`, `start`, `iterate`, `update`,
 | `runs` | `paper_id`, `parent_id`, `title`, `goal`, `bottleneck`, `hypothesis`, `status`, `root_cause`, `lessons`, `worktree`, `artifact_path`, `log_path`, `metrics`, `provenance` |
 | `iterations` | `parent_id`, `variant`, `hypothesis`, `expected_observation`, `bottleneck`, `status`, `root_cause`, `lessons`, `worktree`, `artifact_path`, `log_path`, `metrics`, `evidence` |
 
-IDs, iteration membership (`run_id`) and timestamps are fixed or managed by the ledger. `show` returns JSON fields with the `_json` suffix. Read, decode and merge those fields before updating them because each update replaces the entire field. Store the CI run ID or URL and raw artifact locations under the iteration's `evidence.ci_run`. Use `null` there for local screening.
+IDs, iteration membership (`run_id`) and timestamps are fixed or managed by the ledger. `show` returns JSON fields with the `_json` suffix. Read, decode and merge those fields before updating them because each update replaces the entire field. Store the CI run ID or URL and raw artifact locations under the iteration's `evidence.ci_run`. Use `null` there for local or non-CI runs.
 
 Use absolute paths and UTC timestamps. Express gains as decimal fractions and use `null` for unmeasured values. Record the scope, baseline, candidate, seed, region of interest (ROI), sample points and weights.
 

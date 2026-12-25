@@ -2,7 +2,7 @@
 
 **The final report must be written in Chinese.** Use the [four-part format](#final-report).
 
-**`0.3cov` and `1.0cov` evaluations must be run through CI.** Use the target repository's standard CI workflow for every baseline and candidate supporting a formal comparison. Record each CI run ID or URL and links or absolute paths to its raw artifacts in both the report and the corresponding iteration's `evidence.ci_run`. Local runs on representative subsets are useful for screening. Even a local replay of the entire checkpoint list cannot establish a formal CI result.
+**Use the full `0.3cov` score as the standard performance metric for exploration evaluations, candidate ranking and final reports.** Prefer the target repository's standard CI workflow for every baseline and candidate `0.3cov` run, recording each CI run ID or URL and links or absolute paths to its raw artifacts in both the report and the corresponding iteration's `evidence.ci_run`. During local exploration or when CI is unavailable or restricted by cluster node constraints (such as excluding node033 and node035), running the complete `0.3cov` checkpoint list on compliant nodes with the repository's standard runner and official scorer is valid for exploration evaluation; clearly label the result as non-CI `0.3cov`, record the raw runner and score artifacts, and set `evidence.ci_run` to `null`. Small point subsets are only for fast debugging, `OFF == CLEAN` equivalence and mechanism activation checks—never substitute a small-subset average for the `0.3cov` score in final conclusions. Full `1.0cov` evaluations still require the target repository's standard CI workflow.
 
 Find a reproducible net performance gain that can be implemented on the current XiangShan, GEM5 or RTL baseline. Propose explanations, seek counterexamples and design experiments whose results can change the next decision. Respect the user's goals, budget and authorization. Apply this workflow to prefetching, replacement, branch prediction, the front end, the load/store unit, memory dependence prediction, scheduling and back-end execution. Case-specific parameters and historical gains apply only to their original settings.
 
@@ -21,7 +21,7 @@ Before choosing a paper, identify the operation that costs cycles on the critica
 - Locate the main remaining stalls using weighted cycles per instruction (CPI), retirement stalls from TEA and dispatch pressure from DIP. Inspect key workloads, checkpoints with gains and regressions, and hot program counters (PCs). Check counter definitions, normalization denominators, warmup carry-in and overlap. Take the union of overlapping TEA bits without double counting. Correlation alone cannot establish how many cycles are recoverable.
 - Trace the implementation from inputs through training, lookup, decision and application to feedback or recovery. Identify what the baseline already does and what is missing. Frequent events may be off the critical path.
 - If the available headroom is unclear, start with a minimal read-only probe, a targeted counterexample or a conditional oracle. State which constraint the oracle removes, which timing constraints remain and whether it uses information unavailable to real hardware. If the bound is small, narrow the scope, change direction or stop. If the bound is large but the candidate is weak, check coverage, timing and cost. A conditional model cannot establish a mathematical upper bound for every implementation.
-- For each iteration, choose a few points that can change the decision. Include the largest positive and negative contributions and a point that stresses the mechanism. After the candidate passes, expand to the predefined set. Reserve a holdout that never informs tuning. Report selected winners only within their measured scope.
+- Use a small set of representative points only for fast debugging, `OFF == CLEAN` equivalence and confirming mechanism activation or diagnosing a specific bottleneck. Once a candidate is functionally verified and ready to be evaluated or ranked, run the full `0.3cov` checkpoint set with official weights and scoring so decisions and reports rest on the `0.3cov` score rather than a small subset. Keep any small-subset observations strictly labeled as diagnostic.
 
 Record the profile, headroom estimate and critical-path hypothesis in the current run.
 
@@ -121,7 +121,7 @@ Use the following result structure as a guide. Express ratios as decimal fractio
   "lessons": "Applicable conditions, pitfalls, next experiment and stopping criteria",
   "metrics": {
     "gain": 0.012, "worst_gain": -0.008,
-    "scope": "subset:predefined sample points", "unit": "ratio",
+    "scope": "0.3cov", "unit": "ratio",
     "workload_gains": {"representative gain": 0.03, "representative regression": -0.008},
     "identity": {"baseline": "revision/receipt", "candidate": "revision/receipt", "seed": 1, "window": "actual ROI"},
     "cost": {"state_bits": 0, "physical_ppa": null}
@@ -131,7 +131,7 @@ Use the following result structure as a guide. Express ratios as decimal fractio
 }
 ```
 
-Expand to the full predefined scope and independently recompute the results. Retain guardrail checks, all negative results and the holdout. Never extrapolate from a subset. Choose the RTL window and sample count independently of the GEM5 settings. For RTL, first verify the actual interfaces, coherence, recovery and cost. Align with the official baseline as required by the target repository and submit original CI artifacts. Without the required acceptance artifacts, leave the result unverified. Do not automatically make a candidate the default.
+Evaluate every baseline and candidate for decision or reporting on the complete `0.3cov` checkpoint list and independently recompute the official scores. Retain all negative results and guardrails; never extrapolate a final score from a small subset. Prefer standard CI for `0.3cov`; if run locally on compliant nodes with the repository's standard runner and official scorer, disclose the non-CI provenance and set `evidence.ci_run` to `null`. Reserve `1.0cov` (which always requires standard CI) for formal full-coverage acceptance. Choose the RTL window and sample count independently of the GEM5 settings. For RTL, first verify the actual interfaces, coherence, recovery and cost. Do not automatically make a candidate the default.
 
 ## Final report
 
@@ -151,8 +151,8 @@ Describe the microarchitectural problem, the key insight and how the design work
 
 ### Part 2: Experimental results comparison, area estimate, and timing/implementation risks
 
-- Base formal performance conclusions only on CI runs of `0.3cov` or `1.0cov`. Cite the CI run IDs or URLs, raw logs, configuration, checkpoint list, weights, statistics and score artifacts. If CI is unavailable, label the results as subset or non-CI screening, set `evidence.ci_run` to `null`, explain the blocker and give the steps to rerun through CI. Leave the formal conclusion pending.
-- Use one row per benchmark for baseline and variant scores, weighted IPC or CPI and deltas. For example, group all 29 SPEC CPU2006 benchmarks by INT and FP, with group and overall summary rows. Highlight gains and regressions in a chart. Include the weighted or geometric aggregate, its formula, completion counts, controls and any missing points. State revisions, settings, seed, warmup, ROI, weights and correctness checks.
+- Base performance conclusions and final report scores on the complete `0.3cov` evaluation (all `0.3cov` checkpoints scored with official weights). Prefer standard CI `0.3cov` runs and cite the CI run IDs or URLs, raw logs, configuration, checkpoint list, weights, statistics and score artifacts. If `0.3cov` was run locally on compliant nodes with the repository's standard runner and official scorer (e.g., during local exploration or when CI is blocked by node constraints), clearly mark it as non-CI `0.3cov`, set `evidence.ci_run` to `null`, explain the CI status and provide the CI rerun steps; keep `1.0cov` strictly CI-only. Do not report a small-subset average in place of `0.3cov`.
+- Use one row per benchmark for baseline and variant `0.3cov` scores, weighted IPC or CPI and deltas. For example, group all 29 SPEC CPU2006 benchmarks by INT and FP, with group and overall summary rows. Highlight gains and regressions in a chart. Include the weighted or geometric aggregate, its formula, completion counts, controls and any missing points. State revisions, settings, seed, warmup, ROI, weights and correctness checks.
 - Estimate state bits, table entries, SRAM/CAM storage, added logic and wiring. Assess timing and critical paths, port contention, power, coherence and recovery. Separate source counts and measurements from estimates and unverified risks.
 
 ### Part 3: Detailed mechanism breakdown

@@ -9,7 +9,7 @@ description: Evaluate whether a paper's microarchitectural mechanism improves ne
 
 Use the [IP-CaT example report](references/report-example.md) as a guide to structure, readable prose, charts and English counter names. The numbers apply only to that case. Use your own measurements and actual artifact paths.
 
-**`0.3cov` and `1.0cov` evaluations must be run through CI.** Use the target repository's standard CI workflow. Record the run ID or URL and raw CI artifacts in the report and each iteration's `evidence.ci_run`. Local screening cannot support a formal coverage claim.
+**Use the full `0.3cov` score as the standard performance metric for exploration evaluations and final reports.** Prefer running `0.3cov` through the target repository's standard CI workflow and recording the run ID or URL and raw CI artifacts in the report and each iteration's `evidence.ci_run`. During local exploration or when CI is unavailable or restricted by cluster node rules, running the complete `0.3cov` checkpoint list on compliant nodes with the repository's standard runner and official scorer is accepted for exploration evaluation; clearly label the run as non-CI and set `evidence.ci_run` to `null`. Small point subsets are for debugging, `OFF == CLEAN` equivalence and activation checks only—do not use subset scores as the final evaluation score. Full `1.0cov` verification still requires the target repository's standard CI workflow.
 
 Check that the node can see `/nfs/home/share/perf-explore`. Even reads need write access to the database directory for the SQLite directory lock. With read-only access, query a consistent snapshot under `~/.tmp` using both ledger overrides.
 
