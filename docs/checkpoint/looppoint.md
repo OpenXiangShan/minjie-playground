@@ -1,58 +1,9 @@
 # Experimental Two-Hart LoopPoint Pipeline
 
-运行、测试与审计命令的统一入口见 [LoopPoint 运行与测试命令手册](looppoint-run-and-test.md)。
-
-中文阶段设计、输入输出契约和验收状态见
-[looppoint-gem5-design.md](looppoint-gem5-design.md)。
-
 This opt-in path adapts the official gem5 LoopPoint analysis and PC-count
 trigger model to QEMU/NEMU, then uses the existing SimPoint 3.2 executable for
 K-means/BIC clustering and XiangShan's GCPT format for snapshots. The ordinary
 `--sampling-method simpoint` path is separate and unchanged.
-
-## 独立中端：接入你移植的前端
-
-前端生成完整、已过滤的 `looppoint-regions.jsonl` 后，可直接运行下列命令。此入口不运行 QEMU、不重新发现 loop，也不再应用旧 spin filter；不要求 `NEMU_HOME`。
-
-```bash
-python3 scripts/checkpoint/looppoint_middle.py \
-  --profile /path/to/frontend/looppoint-regions.jsonl \
-  --simpoint-bin /path/to/simpoint \
-  --output-dir /path/to/new-middle-output \
-  --warmup-regions 1
-```
-
-`output-dir` 必须不存在或为空。成功时 `looppoint-middle-manifest.json` 的 status 为 `complete`，保存 profile/BBV/SimPoint binary/实现与产物 hash、实际命令、退出码和耗时；cluster log 保留工具报告。失败会抛出错误；已启动运行会写 failed manifest 并移除 target TSV，不能继续用部分产物生成 checkpoint。
-
-输出包括归档 profile、`simpoint_bbv.gz`、`feature-map.json`、`simpoints0`、`weights0`、完整 `labels0`、`looppoint.json`、`looppoint.targets.tsv` 和 profile report。完整格式见设计报告第 3 节。
-
-**权重兼容性：**`simpoint_weight` 保留 region 数量占比；`cluster_weight` 现在是 filtered work 占比；`multiplier = cluster_work / representative_work`，cluster work 由完整 labels 核算。读取旧 metadata 的使用方必须核对该口径。多个代表点可能共用 W，恢复时通过 `checkpoint_region` 查找对应 GCPT，不应假设 checkpoint ID 总与代表 region ID 一致。
-
-`warmup-regions=0` 从 S 保存；默认 1 向前选一个 region 的 start 作为 W；N 可选更多。第一个 region 无更早 warmup。这些 marker 策略有功能测试，但尚未验证目标 EMU 上的 cache/predictor warmup 效果或采样性能误差。
-
-可重复的代码测试（启用真实 SimPoint 集成）：
-
-```bash
-LOOPPOINT_SIMPOINT_BIN=/path/to/simpoint \
-PYTHONPATH=scripts/checkpoint \
-python3 -m unittest discover -s scripts/checkpoint/tests -v
-```
-
-程序类型和采样方法可通过可选 context 声明。中端只对不合理/未确认的组合给 warning，继续 clustering，不要求确认：
-
-```bash
-python3 scripts/checkpoint/looppoint_middle.py \
-  --profile /path/to/frontend/looppoint-regions.jsonl \
-  --simpoint-bin /path/to/simpoint \
-  --output-dir /path/to/new-middle-output \
-  --sampling-context /path/to/sampling-context.json
-```
-
-context 字段、程序类型定义和 warning 规则见[公共接口设计第 3.4–3.5 节](sampling-frontend-middle-contract.md)。警告保存为 `compatibility-report.json` 并写入 manifest。此入口目前仍执行双 hart LoopPoint adapter；声明方法不会自动切换 parser 或 checkpoint backend。数据损坏和工具执行失败仍按实际错误处理。
-
-## LoopPoint 2022 / Intel Pin 源码分析
-
-论文流程、Pin/PinPlay/DCFG/flow-control 分工、过滤如何插桩生效、per-thread BBV 到 PC-count region 的完整源码链路，以及与当前 QEMU 移植的差异，见[源码实现分析报告](looppoint-2022-pin-implementation.md)。
 
 ## Design
 
@@ -82,8 +33,7 @@ checkpoint triggering:
    deterministic `seedkm=123456`, `seedproj=654321`. The SimPoint region ID is
    mapped back to its profile record; cluster weights are retained and the
    centroid-nearest representative is the selected region produced by
-   SimPoint. The middle stage also saves all labels and computes filtered-work
-   weights and multipliers from actual cluster membership.
+   SimPoint.
 4. Region checkpoint targets use a **global `(PC, occurrence count)`** pair.
    Targets record whether they mean a normal PC boundary or a taken backward
    branch. Taken-branch targets are confirmed by observing the next executed
@@ -179,10 +129,3 @@ trial is partial: the profile was externally truncated at 220 regions and has
 no complete footer, so it is rejected by the current pipeline and is not valid
 coverage or accuracy evidence. Its previously generated checkpoints are
 historical artifacts, not proof that a complete LoopPoint run passed.
-
-## QEMU checkpoint 功能验收
-
-先在 QEMU 跑通中端 → 全部代表 GCPT → 恢复完成，可使用
-[`verify_looppoint_lock_qemu.py`](../../scripts/checkpoint/verify_looppoint_lock_qemu.py)。
-当前 runner 专用于 dual-hart lock fixture；完整命令、检查项和证据边界见
-[QEMU checkpoint 验证](qemu-checkpoint-verification.md)。
