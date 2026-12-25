@@ -102,7 +102,8 @@ class LoopPointMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
             (p / "simpoints0").write_text("0 0\n2 1\n")
-            (p / "weights0").write_text("0.5 0\n0.5 1\n")
+            (p / "weights0").write_text("0.666667 0\n0.333333 1\n")
+            (p / "labels0").write_text("0 0\n0 0.1\n1 0\n")
             out = build_looppoint_metadata(profiles, p / "simpoints0", p / "weights0")
         self.assertEqual(set(out), {"0", "2"})
         self.assertEqual(out["0"]["simulation"]["start"],
@@ -115,8 +116,8 @@ class LoopPointMetadataTests(unittest.TestCase):
         self.assertEqual(out["2"]["simulation"]["start"],
                          {"source_hart": 0, "pc": "0x108", "count": "2",
                           "kind": "pc"})
-        self.assertAlmostEqual(out["0"]["multiplier"], 2.25)
-        self.assertAlmostEqual(out["2"]["multiplier"], 1.125)
+        self.assertAlmostEqual(out["0"]["multiplier"], 2.5)
+        self.assertAlmostEqual(out["2"]["multiplier"], 1.0)
 
     def test_marker_target_tsv_uses_global_pc_count_pair(self):
         profiles = [{"type": "region", "index": 0,
@@ -133,6 +134,7 @@ class LoopPointMetadataTests(unittest.TestCase):
                 json.dumps({"type": "complete", "regions": 1, "work": 11}) + "\n")
             (p / "simpoints0").write_text("0 0\n")
             (p / "weights0").write_text("1.0 0\n")
+            (p / "labels0").write_text("0 0\n")
             write_metadata(p / "profile.jsonl", p / "simpoints0",
                            p / "weights0", p / "metadata.json", p / "targets.tsv")
             self.assertEqual((p / "targets.tsv").read_text().strip(),

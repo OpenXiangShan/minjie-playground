@@ -1,6 +1,7 @@
 """LoopPoint profiling, metadata and marker-triggered GCPT stages."""
 import argparse
 import json
+import shutil
 from pathlib import Path
 import subprocess
 
@@ -14,11 +15,10 @@ from generate_checkpoint import (
     resolve_qemu_memory,
 )
 from looppoint_metadata import (build_profile_report,
-                                filter_spin_loop_features,
                                 select_stable_worker_loops,
                                 validate_loop_replay,
-                                validate_complete_profile, write_metadata,
-                                write_simpoint_bbv)
+                                validate_complete_profile)
+from looppoint_middle import run_middle_stage
 
 
 def _range(value: str, name: str) -> tuple[int, int]:
@@ -115,7 +115,8 @@ def run_looppoint_pipeline(*, archive_root: str, workload: str,
                             workload_bin: str, interval: int, copies: int,
                             qemu_memory: str | None, max_k: int | None,
                             app_range: str, marker_range: str,
-                            excludes=(), cpu_bind="0", mem_bind="0"):
+                            excludes=(), cpu_bind="0", mem_bind="0",
+                            simpoint_bin=None):
     if copies != 2:
         raise ValueError("LoopPoint prototype requires --copies 2")
     if max_k is not None and max_k != 50:
@@ -178,29 +179,23 @@ def run_looppoint_pipeline(*, archive_root: str, workload: str,
     validate_loop_replay(
         selected_loop_markers, replay_markers,
         discovery_dir / "looppoint-loops.jsonl", loop_trace)
-    spin_candidates = set(loop_report["spin_excluded_pcs"])
-    filtered_regions, spin_filter_stats = filter_spin_loop_features(
-        profile_regions, spin_candidates)
-    write_simpoint_bbv(filtered_regions, profile_dir / "simpoint_bbv.gz")
-    (profile_dir / "spin-loop-filter.json").write_text(
-        json.dumps(spin_filter_stats, indent=2) + "\n", encoding="utf-8")
-
-    from step_cluster import run_cluster_step
-    run_cluster_step(archive_root=archive_root, workload=workload,
-                     max_k=50, cpu_bind=cpu_bind,
-                     mem_bind=mem_bind, seedkm=123456, seedproj=654321,
-                     num_init_seeds=5, projection_dim=100, exact_max_k=True)
-    cluster = Path(archive_root) / "cluster-0-0" / workload
+    if simpoint_bin is None:
+        from generate_checkpoint import load_nemu_paths
+        simpoint_bin = load_nemu_paths().simpoint
+    middle_dir = Path(archive_root) / "cluster-0-0" / workload
+    metadata = run_middle_stage(
+        profile_path=profile_jsonl, output_dir=middle_dir,
+        simpoint_bin=simpoint_bin, cpu_bind=cpu_bind, mem_bind=mem_bind)
     metadata_dir = Path(archive_root) / checkpoint_stage_name() / workload
     metadata_dir.mkdir(parents=True, exist_ok=True)
-    profile_jsonl = profile_dir / "looppoint-regions.jsonl"
     json_output = metadata_dir / "looppoint.json"
     targets = metadata_dir / "looppoint.targets.tsv"
-    metadata = write_metadata(profile_jsonl, cluster / "simpoints0", cluster / "weights0",
-                   json_output, targets)
+    shutil.copyfile(middle_dir / "looppoint.json", json_output)
+    shutil.copyfile(middle_dir / "looppoint.targets.tsv", targets)
     report_path = metadata_dir / "looppoint-profile-report.json"
     report = build_profile_report(profile_jsonl, metadata, excludes)
-    report["spin_loop_filter"] = spin_filter_stats
+    report["filter_policy"] = "frontend filtered bbv/work; no middle-stage refilter"
+    report["middle_manifest"] = str(middle_dir / "looppoint-middle-manifest.json")
     report["loop_selection"] = loop_report
     report["loop_replay"] = replay_report
     report_path.write_text(json.dumps(report, indent=2) + "\n",
@@ -216,7 +211,7 @@ def run_looppoint_pipeline(*, archive_root: str, workload: str,
                     logs / "checkpoint.err.log")
     if rc:
         raise RuntimeError(f"LoopPoint marker checkpointing failed ({rc}); see {logs}")
-    expected_regions = {str(x["profile_index"]) for x in metadata.values()}
+    expected_regions = {x["checkpoint_region"] for x in metadata.values()}
     checkpoint_root = Path(archive_root) / checkpoint_stage_name() / workload
     produced = {p.name for p in checkpoint_root.glob("*/*_1.zstd")}
     expected_files = {f"_{rid}_1.zstd" for rid in expected_regions}
@@ -244,6 +239,7 @@ def main():
     parser.add_argument("--copies", type=int, default=2)
     parser.add_argument("--qemu-memory")
     parser.add_argument("--max-k", type=int)
+    parser.add_argument("--simpoint-bin")
     parser.add_argument("--app-range", required=True)
     parser.add_argument("--marker-range", required=True)
     parser.add_argument("--exclude-range", action="append", default=[])
@@ -256,7 +252,7 @@ def main():
         copies=args.copies, qemu_memory=args.qemu_memory,
         max_k=args.max_k, app_range=args.app_range,
         marker_range=args.marker_range, excludes=args.exclude_range,
-        cpu_bind=args.cpu_bind, mem_bind=args.mem_bind)
+        cpu_bind=args.cpu_bind, mem_bind=args.mem_bind, simpoint_bin=args.simpoint_bin)
 
 
 if __name__ == "__main__":

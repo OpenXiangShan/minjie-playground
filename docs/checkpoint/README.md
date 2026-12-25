@@ -1,9 +1,13 @@
 # Checkpoint Scripts
 
+运行、测试与审计命令的统一入口见 [LoopPoint 运行与测试命令手册](looppoint-run-and-test.md)。
+
 This directory generates checkpoints from GCPT-bootable bin files.
 
 For the experimental LoopPoint path, address-range requirements, and current
 two-hart limitations, see [looppoint.md](looppoint.md).
+For the Chinese stage design, data-format contracts, implementation status,
+and verification gates, see [looppoint-gem5-design.md](looppoint-gem5-design.md).
 
 Inputs can be:
 - A single bin file
@@ -219,3 +223,13 @@ python3 scripts/checkpoint/replace_checkpoint_prefix.py \
 
 This script only rewrites compressed checkpoint file contents. It does not
 update `json/`, `metadata/`, or `checkpoint/checkpoint.lst`.
+
+多种采样方法的前端/中端目标边界、最终 vector 交接与 adapter 迁移方案，见
+[多采样前端与公共中端接口设计](sampling-frontend-middle-contract.md)（设计状态，尚未迁移代码）。
+
+中端 → GCPT → QEMU 恢复的可重复功能验收，见
+[QEMU checkpoint 验证](qemu-checkpoint-verification.md)。
+
+LoopPoint 2022 与 Intel Pin/PinPlay 的实现链路、过滤/插桩源码分析和与当前 QEMU 的差异，见
+[LoopPoint 2022 + Pin 实现流程分析](looppoint-2022-pin-implementation.md)。
+该分析同时区分论文时代源码与后续公开仓库版本，并列出来源 commit 和源码相对路径。

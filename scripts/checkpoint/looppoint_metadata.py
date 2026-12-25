@@ -1,5 +1,6 @@
 """Validate LoopPoint profile and map SimPoint centroids to checkpoint regions."""
 import gzip
+import io
 import json
 import math
 from pathlib import Path
@@ -210,7 +211,9 @@ def write_simpoint_bbv(regions, output_path):
     features = sorted({feature for row in regions
                        for feature in row.get("bbv", {})})
     feature_ids = {feature: i + 1 for i, feature in enumerate(features)}
-    with gzip.open(output_path, "wt", encoding="ascii", newline="\n") as handle:
+    with Path(output_path).open("wb") as raw, gzip.GzipFile(
+            filename="", mode="wb", fileobj=raw, mtime=0) as compressed, \
+            io.TextIOWrapper(compressed, encoding="ascii", newline="\n") as handle:
         for row in regions:
             vector = row.get("bbv", {})
             entries = sorted((feature_ids[key], int(value))
@@ -245,10 +248,17 @@ def validate_regions_against_simpoint(regions, simpoints_path, weights_path):
 
 
 def _pc(value):
-    return hex(int(value, 0) if isinstance(value, str) else int(value))
+    if type(value) not in (str, int):
+        raise ValueError("PC must be a non-negative integer or hexadecimal string")
+    pc = int(value, 0) if isinstance(value, str) else value
+    if pc < 0 or pc >= 1 << 64:
+        raise ValueError("PC is outside the RV64 address range")
+    return hex(pc)
 
 
 def _count(value):
+    if type(value) not in (str, int):
+        raise ValueError("marker counts must be integers")
     n = int(value)
     if n < 1:
         raise ValueError("marker counts are one-based and must be positive")
@@ -259,7 +269,9 @@ def _marker(row, edge):
     marker = row.get(edge)
     if (not marker or not {"hart", "pc", "count"} <= marker.keys()):
         raise ValueError(f"region {row.get('index')} is missing its {edge} marker")
-    hart = int(marker["hart"])
+    if type(marker["hart"]) is not int:
+        raise ValueError("marker hart must be an integer")
+    hart = marker["hart"]
     if hart not in (0, 1):
         raise ValueError(f"region {row.get('index')} has unsupported marker hart {hart}")
     kind = marker.get("kind", "pc")
@@ -275,7 +287,36 @@ def _marker(row, edge):
     return result
 
 
-def build_looppoint_metadata(profiles, simpoints_path, weights_path):
+def read_cluster_labels(path, region_count):
+    """Read SimPoint 3.2's ordered ``cluster_id distance`` records."""
+    labels = []
+    with Path(path).open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            fields = line.split()
+            if len(fields) != 2:
+                raise ValueError("each cluster label needs cluster_id and distance")
+            cluster, distance = int(fields[0]), float(fields[1])
+            if cluster < 0 or not math.isfinite(distance) or distance < 0:
+                raise ValueError("invalid cluster label or centroid distance")
+            labels.append(cluster)
+    if len(labels) != region_count:
+        raise ValueError("cluster labels must cover every profile region exactly once")
+    return labels
+
+
+def checkpoint_target(item):
+    marker = item.get("warmup", {}).get("start", item["simulation"]["start"])
+    if marker["kind"] == "taken":
+        return marker["branch_pc"], marker["branch_count"], marker["kind"]
+    return marker["pc"], marker["count"], marker["kind"]
+
+
+def build_looppoint_metadata(profiles, simpoints_path, weights_path, *,
+                             labels_path=None, warmup_regions=1):
+    if not isinstance(warmup_regions, int) or warmup_regions < 0:
+        raise ValueError("warmup_regions must be a non-negative integer")
     rows = sorted(profiles, key=lambda row: int(row["index"]))
     if not rows or [int(row["index"]) for row in rows] != list(range(len(rows))):
         raise ValueError("profile indices must be contiguous from zero")
@@ -300,7 +341,8 @@ def build_looppoint_metadata(profiles, simpoints_path, weights_path):
             if line.strip():
                 point, cluster = line.split()[:2]
                 point, cluster = int(point), int(cluster)
-                if point in representatives or point >= len(rows):
+                if (point in representatives or not 0 <= point < len(rows) or
+                        cluster < 0 or cluster in representatives.values()):
                     raise ValueError("SimPoint references a duplicate or missing profile interval")
                 representatives[point] = cluster
     weights = {}
@@ -315,8 +357,25 @@ def build_looppoint_metadata(profiles, simpoints_path, weights_path):
     if not representatives or set(representatives.values()) != set(weights):
         raise ValueError("representative clusters and weight clusters do not match")
     if (any(not math.isfinite(w) or w <= 0 for w in weights.values()) or
-            abs(sum(weights.values()) - 1.0) > 0.02):
+            abs(sum(weights.values()) - 1.0) > 1e-5):
         raise ValueError("SimPoint cluster weights must be finite, positive, and sum approximately to one")
+
+    labels_path = (Path(labels_path) if labels_path is not None else
+                   Path(simpoints_path).with_name("labels0"))
+    labels = read_cluster_labels(labels_path, len(rows))
+    if set(labels) != set(weights):
+        raise ValueError("label clusters and representative clusters do not match")
+    cluster_work = {cluster: 0 for cluster in weights}
+    cluster_size = {cluster: 0 for cluster in weights}
+    for point, cluster in enumerate(labels):
+        cluster_work[cluster] += work[point]
+        cluster_size[cluster] += 1
+    for point, cluster in representatives.items():
+        if labels[point] != cluster:
+            raise ValueError("representative is not a member of its cluster")
+        if not math.isclose(weights[cluster], cluster_size[cluster] / len(rows),
+                            abs_tol=1e-5, rel_tol=1e-5):
+            raise ValueError("SimPoint interval weight does not match cluster labels")
 
     total_work = sum(work)
     result = {}
@@ -324,42 +383,51 @@ def build_looppoint_metadata(profiles, simpoints_path, weights_path):
         row = rows[point]
         start = _marker(row, "start")
         end = _marker(row, "end")
-        multiplier = weights[cluster] * total_work / work[point]
+        multiplier = cluster_work[cluster] / work[point]
         if not math.isfinite(multiplier) or multiplier <= 0:
             raise ValueError("representative multiplier must be finite and positive")
         item = {"simulation": {"start": start, "end": end},
                 "multiplier": multiplier,
                 "profile_index": point,
                 "simpoint_cluster": cluster,
-                "cluster_weight": weights[cluster],
+                "cluster_weight": cluster_work[cluster] / total_work,
+                "simpoint_weight": weights[cluster],
+                "weight_basis": "filtered_work",
+                "cluster_work": cluster_work[cluster],
+                "cluster_region_count": cluster_size[cluster],
+                "warmup_region_count": min(point, warmup_regions),
                 "representative_work": work[point],
                 "feature_fingerprint": row.get("fingerprint")}
-        if point > 0:
-            prev = _marker(rows[point - 1], "start")
+        if point > 0 and warmup_regions:
+            prev = _marker(rows[max(0, point - warmup_regions)], "start")
             item["warmup"] = {"start": prev, "end": start}
         result[str(point)] = item
+    # Different representatives can share a warmup start. Save that system state
+    # once and explicitly point both slices at the same checkpoint archive.
+    targets = {}
+    for region, item in sorted(result.items(), key=lambda pair: int(pair[0])):
+        target = checkpoint_target(item)
+        item["checkpoint_region"] = targets.setdefault(target, region)
     return result
 
 
 def write_metadata(profile_path, simpoints_path, weights_path, json_output,
-                   targets_output):
+                   targets_output, *, labels_path=None, warmup_regions=1):
     rows = validate_complete_profile(profile_path)
     validate_regions_against_simpoint(rows, simpoints_path, weights_path)
-    write_simpoint_bbv(rows, Path(profile_path).with_name("simpoint_bbv.gz"))
-    metadata = build_looppoint_metadata(rows, simpoints_path, weights_path)
+    metadata = build_looppoint_metadata(
+        rows, simpoints_path, weights_path, labels_path=labels_path,
+        warmup_regions=warmup_regions)
     Path(json_output).write_text(json.dumps(metadata, indent=2) + "\n",
                                  encoding="utf-8")
     # TSV is consumed by the QEMU GCPT marker-trigger path.
     with Path(targets_output).open("w", encoding="utf-8") as handle:
         for region, item in sorted(metadata.items(),
                                    key=lambda pair: pair[1]["profile_index"]):
-            warmup = item.get("warmup")
-            w = warmup["start"] if warmup else item["simulation"]["start"]
-            pc = w.get("branch_pc", w["pc"]) if w["kind"] == "taken" else w["pc"]
-            count = (w.get("branch_count", w["count"])
-                     if w["kind"] == "taken" else w["count"])
-            print("\t".join([region, pc, count, w["kind"]]),
-                  file=handle)
+            if item["checkpoint_region"] != region:
+                continue
+            pc, count, kind = checkpoint_target(item)
+            print("\t".join([region, pc, count, kind]), file=handle)
     return metadata
 
 

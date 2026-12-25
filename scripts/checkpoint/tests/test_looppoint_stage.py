@@ -168,26 +168,34 @@ class LoopPointPipelineTests(unittest.TestCase):
                         '{"pc_counts":{"0x1000":0}}\n')
                 return 0
 
-            def cluster(**kwargs):
-                bbv = Path(profiling_dir(td, 'lock')) / 'simpoint_bbv.gz'
-                self.assertTrue(bbv.is_file(), 'BBV must exist before clustering')
+            def middle(**kwargs):
+                from looppoint_metadata import (validate_complete_profile,
+                                                 write_simpoint_bbv, write_metadata)
+                profile = Path(kwargs['profile_path'])
+                output = Path(kwargs['output_dir'])
+                output.mkdir(parents=True)
+                rows = validate_complete_profile(profile)
+                self.assertEqual(rows[0]['bbv'], row['bbv'])
+                bbv = output / 'simpoint_bbv.gz'
+                write_simpoint_bbv(rows, bbv)
                 with gzip.open(bbv, 'rt') as handle:
                     self.assertIn(':1:2 :2:3', handle.read())
-                output = root / 'cluster-0-0' / 'lock'
-                output.mkdir(parents=True)
                 (output / 'simpoints0').write_text('0 0\n')
                 (output / 'weights0').write_text('1 0\n')
+                (output / 'labels0').write_text('0 0\n')
+                return write_metadata(profile, output / 'simpoints0', output / 'weights0',
+                                      output / 'looppoint.json', output / 'looppoint.targets.tsv')
 
             with patch.object(stage, 'load_qemu_paths', return_value=SimpleNamespace(
                     qemu='qemu', looppoint_plugin=str(plugin))), \
                     patch.object(stage, 'resolve_qemu_memory', return_value='64M'), \
                     patch.object(stage, 'run_logged', side_effect=run), \
-                    patch('step_cluster.run_cluster_step', side_effect=cluster):
+                    patch.object(stage, 'run_middle_stage', side_effect=middle):
                 metadata = stage.run_looppoint_pipeline(
                     archive_root=td, workload='lock', workload_bin='lock.bin',
                     interval=10, copies=2, qemu_memory='64M', max_k=50,
                     app_range='0x1000:0x2000', marker_range='0x1000:0x1100',
-                    excludes=['0x1080:0x1090'])
+                    excludes=['0x1080:0x1090'], simpoint_bin='simpoint')
             self.assertEqual(metadata['0']['simulation']['start']['source_hart'], 0)
             report = json.loads((root / checkpoint_stage_name() / 'lock' /
                                  'looppoint-profile-report.json').read_text())
