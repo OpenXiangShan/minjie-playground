@@ -1,9 +1,5 @@
-"""Shared ledger with serialized writers and transactional SQLite readers.
-
-Use DELETE journaling on shared storage. Live reads require coherent SQLite
-byte-range locking across hosts. Use a quiescent snapshot if unavailable.
-"""
-from contextlib import closing, contextmanager
+"""Serialize writers with mkdir. Readers rely on coherent SQLite locks across hosts."""
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -97,29 +93,7 @@ class Store:
         self.timeout = timeout
 
     @contextmanager
-    def connect(self, readonly=False):
-        if readonly:
-            if not self.path.is_file():
-                raise ValueError(f'Ledger not found: {self.path}. Check host, mount and --db before init.')
-            try:
-                with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True,
-                                             timeout=self.timeout)) as conn:
-                    conn.row_factory = sqlite3.Row
-                    conn.execute('PRAGMA query_only=ON')
-                    conn.execute('PRAGMA temp_store=MEMORY')
-                    # Pin one snapshot across all tables in a query or dashboard poll.
-                    conn.execute('BEGIN')
-                    if conn.execute('PRAGMA journal_mode').fetchone()[0] != 'delete':
-                        raise ValueError('Expected a DELETE journal ledger. Use a consistent snapshot under ~/.tmp.')
-                    version = conn.execute('PRAGMA user_version').fetchone()[0]
-                    if version != 2:
-                        raise ValueError(f'Unsupported database schema: {version}')
-                    yield conn
-            except sqlite3.OperationalError as exc:
-                raise ValueError(f'Cannot read {self.path}: {exc}. Check mount and SQLite locks, '
-                                 'or use a consistent snapshot under ~/.tmp.') from exc
-            return
-
+    def _writer_lock(self):
         shared_dir(self.home)
         shared_dir(self.path.parent)
         deadline = time.monotonic() + self.timeout
@@ -132,34 +106,46 @@ class Store:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f'Database lock held: {self.lock}; inspect owner.json; no automatic lock stealing')
                 time.sleep(0.05)
-        conn = None
         try:
             owner = self.lock / 'owner.json'
             owner.write_text(encode(dict(host=socket.gethostname(), pid=os.getpid(), since=now())))
             owner.chmod(0o660)
-            conn = sqlite3.connect(self.path, timeout=self.timeout)
+            yield
+        finally:
+            owner.unlink(missing_ok=True)
+            self.lock.rmdir()
+
+    @contextmanager
+    def connect(self, readonly=False):
+        if readonly and not self.path.is_file():
+            raise ValueError(f'Ledger not found: {self.path}. Check the host, mount and --db.')
+        lock = nullcontext() if readonly else self._writer_lock()
+        db = self.path.as_uri() + '?mode=ro' if readonly else self.path
+        with lock, closing(sqlite3.connect(db, uri=readonly, timeout=self.timeout)) as conn:
             conn.row_factory = sqlite3.Row
             conn.execute('PRAGMA foreign_keys=ON')
             conn.execute('PRAGMA temp_store=MEMORY')
-            conn.execute('PRAGMA journal_mode=DELETE')
-            conn.execute('PRAGMA synchronous=FULL')
+            if readonly:
+                conn.execute('PRAGMA query_only=ON')
+                if conn.execute('PRAGMA journal_mode').fetchone()[0] != 'delete':
+                    raise ValueError('Expected DELETE journal. Use a consistent snapshot under ~/.tmp.')
+                conn.execute('BEGIN')  # Read all tables from the same snapshot.
+            else:
+                conn.execute('PRAGMA journal_mode=DELETE')
+                conn.execute('PRAGMA synchronous=FULL')
             version = conn.execute('PRAGMA user_version').fetchone()[0]
-            if version == 0:
+            if version == 0 and not readonly:
                 if conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]:
                     raise ValueError('Refusing to initialize an unrelated database')
                 conn.executescript(SCHEMA)
             elif version != 2:
                 raise ValueError(f'Unsupported database schema: {version}')
-            for table in ('papers', 'runs', 'iterations'):
-                conn.execute(f'CREATE INDEX IF NOT EXISTS {table}_updated ON {table}(updated_at)')
-            self.path.chmod(0o660)
+            if not readonly:
+                for table in ('papers', 'runs', 'iterations'):
+                    conn.execute(f'CREATE INDEX IF NOT EXISTS {table}_updated ON {table}(updated_at)')
+                self.path.chmod(0o660)
             with conn:
                 yield conn
-        finally:
-            if conn is not None:
-                conn.close()
-            (self.lock / 'owner.json').unlink(missing_ok=True)
-            self.lock.rmdir()
 
     def put(self, table, values, conn=None):
         if conn is None:

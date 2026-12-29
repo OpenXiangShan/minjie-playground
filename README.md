@@ -18,7 +18,7 @@ Use [perf-analysis](skills/perf-analysis/) to diagnose bottlenecks and [perf-exp
 
 Run [`skills/perf-explore/scripts/cli.py`](skills/perf-explore/scripts/cli.py) from the repository root or use its absolute path from any other directory. The CLI requires Python 3.11+ and uses only the standard library.
 
-Before querying, [verify host, ledger mount and worktree visibility](skills/perf-explore/references/cli.md#ledger-access). Readers need SQLite locking. Only writers need directory write access.
+Before querying, [verify host, ledger mount and worktree visibility](skills/perf-explore/references/cli.md#ledger-access).
 
 ```bash
 skills/perf-explore/scripts/cli.py --help

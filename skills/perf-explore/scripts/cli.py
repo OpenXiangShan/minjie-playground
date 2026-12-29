@@ -20,7 +20,7 @@ if __name__ == '__main__':
 from store import STATUSES, TABLES, Store, encode, shared_dir
 
 
-UPDATE_FIELDS = """Writable --data fields by table (decode and merge *_json from show before replacing an object)
+UPDATE_FIELDS = """Writable --data fields by table
   papers: title, local_path, insight, subsystem, survey_status, metadata
   runs: paper_id, parent_id, title, goal, bottleneck, hypothesis, status,
         root_cause, lessons, worktree, artifact_path, log_path, metrics, provenance
@@ -57,31 +57,6 @@ def copy_paper(source, home):
         if sha256(target) != digest:
             raise ValueError(f'Paper checksum mismatch: {target}')
     return target, digest
-
-
-def include_archives(home, result):
-    """Attach exact source matches from local archive indexes without touching the ledger."""
-    sources = {}
-    for table in ('runs', 'iterations'):
-        for row in result[table]:
-            for key in ('log_path', 'artifact_path'):
-                if row.get(key):
-                    sources.setdefault(row[key], []).append(row)
-    if not sources:
-        return
-    for index in (home / 'references').glob('board-*/sources.tsv'):
-        try:
-            with index.open(encoding='utf-8-sig') as stream:
-                for line in stream:
-                    fields = line.rstrip('\n').split('\t')
-                    if len(fields) != 5 or fields[2] not in sources:
-                        continue
-                    archive, _, source, _, _ = fields
-                    for row in sources[source]:
-                        if archive != source and archive not in row.setdefault('archive_paths', []):
-                            row['archive_paths'].append(archive)
-        except (OSError, UnicodeError):
-            continue
 
 
 def payload(text):
@@ -178,21 +153,20 @@ def main(argv=None):
                     destination, digest = copy_paper(source, store.home)
                     values['local_path'] = str(destination)
                     if 'id' not in values:
-                        known = conn.execute('SELECT id FROM papers WHERE local_path=?', (str(destination),)).fetchone()
+                        known = conn.execute('SELECT id FROM papers WHERE local_path=?', (values['local_path'],)).fetchone()
                         values['id'] = known[0] if known else 'paper-' + digest[:24]
                     old = conn.execute('SELECT metadata_json FROM papers WHERE id=?', (values['id'],)).fetchone()
                     metadata = json.loads(old[0]) if old else {}
                     extra = values.get('metadata_json', {})
                     if isinstance(extra, str):
                         extra = json.loads(extra)
-                    if not isinstance(extra, dict):
+                    if not isinstance(metadata, dict) or not isinstance(extra, dict):
                         raise ValueError('Expected a metadata object')
-                    paths = set()
+                    paths = {str(source)}
                     if metadata.get('sha256', digest) == digest:
                         paths.update(metadata.get('source_paths', []))
                         if metadata.get('source_path'):
                             paths.add(metadata['source_path'])
-                    paths.add(str(source))
                     values['metadata_json'] = {**metadata, **extra, 'sha256': digest,
                                                'source_path': str(source), 'source_paths': sorted(paths)}
                     result = store.put('papers', values, conn=conn)
@@ -218,13 +192,15 @@ def main(argv=None):
             context = {k: result[k] for k in ('id', 'paper_id', 'parent_id', 'goal', 'bottleneck', 'hypothesis', 'worktree', 'artifact_path')}
             paper_command = f"ledger show papers {shlex.quote(result['paper_id'])}\n" if result['paper_id'] else ''
             content = (f'# {args.title}\n\nContinue updating the registered run `{rid}`. Do not call `start` again.\n\n'
+                       'Do not finish or mark this run `completed` until at least one full `0.3cov` result '
+                       'passes the [Completion Gate](#completion-gate).\n\n'
                        f'The ledger is stored at `{store.path}`.\n\n## Task context\n\n```json\n{encode(context)}\n```\n\n'
-                       'Check host, ledger mount and worktree visibility first. Run this Bash block to use `ledger` with the registered home and database.\n\n```bash\n'
+                       'Verify the host, ledger mount and worktree before resuming by ID.\n\n```bash\n'
                        f'ledger() {{ {command} "$@"; }}\n'
                        f'ledger show runs {shlex.quote(rid)}\n{paper_command}```\n\n')
             # The saved task lives outside the skill. Keep local reference links usable.
-            content += re.sub(r'\]\(([\w./-]+\.md)\)',
-                              lambda m: f']({(prompt.parent / m[1]).resolve().as_uri()})', prompt.read_text())
+            content += re.sub(r'\]\(([\w./-]+\.md)(?=[#)])',
+                              lambda m: f']({(prompt.parent / m[1]).resolve().as_uri()}', prompt.read_text())
             if not task.exists():
                 task.write_text(content)
                 task.chmod(0o660)
@@ -243,16 +219,17 @@ def main(argv=None):
             table = dict(paper='papers', run='runs', iteration='iterations')[args.kind]
             record = store.show(table, args.id)
             values = payload(args.data)
-            invalid = values.keys() - (record.keys() - {'id', 'run_id', 'created_at', 'updated_at'})
+            writable = record.keys() - {'id', 'run_id', 'created_at', 'updated_at'}
+            invalid = values.keys() - writable
             if invalid:
-                raise ValueError(f'Invalid update fields for {table}: {sorted(invalid)}\n{UPDATE_FIELDS}')
+                fields = ', '.join(sorted(key.removesuffix('_json') for key in writable))
+                raise ValueError(f'Invalid update fields for {table}: {sorted(invalid)}. Writable fields: {fields}')
             values['id'] = args.id
             result = store.put(table, values)
         elif args.command == 'list':
             result = store.list(args.table, args.limit, args.offset, args.run, args.status, args.subsystem)
         elif args.command == 'query':
             result = store.search(args.query, args.limit, args.offset)
-            include_archives(store.home, result)
             if not args.offset and not any(result.values()) and (len(args.query.split()) > 1 or len(args.query) >= 12):
                 hint = 'No exact substring match. Try separate short keywords. Resume with show runs <id> or show papers <id>.'
                 print(encode(dict(hint=hint)), file=sys.stderr)

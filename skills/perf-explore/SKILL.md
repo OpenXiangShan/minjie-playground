@@ -9,13 +9,17 @@ description: Evaluate whether a paper's microarchitectural mechanism improves ne
 
 Use the [IP-CaT example report](references/report-example.md) as a guide to structure, readable prose, charts and English counter names. The numbers apply only to that case. Use your own measurements and actual artifact paths.
 
-Evaluate and rank candidates on **full `0.3cov` (145 checkpoints, official weights and scorer)**. Prefer target CI. If the branch is unpublished or CI cannot exclude node033 and node035, use the target runner and scorer on compliant nodes, label the result non-CI and record `evidence.ci_run: null`. Reserve subsets for debugging, `OFF == CLEAN` and activation. `1.0cov` requires target CI.
+## Completion Gate
 
-Before the first query and on resume, verify host, worktree and ledger visibility. `open27` has lacked the shared mount. See [read permissions and snapshots](references/cli.md#ledger-access). Only writers need the directory lock. Resume by ID with `show`. Use short keywords for discovery.
+**Never end the exploration or mark it `completed` until at least one full `0.3cov` evaluation passes integrity and DiffTest checks against a clean baseline** (145/145 checkpoints per arm, official weights and scorer). Positive and negative results both count.
 
-Follow the [workflow](references/workflow.md) and [GEM5 and RTL checks](references/workflow.md#platform-checks) before interpreting counters. The [perf-analysis notes](../perf-analysis/) focus on RTL. Use GEM5 native dumps for GEM5.
+Literature review, static analysis, offline shadow replay and small samples cannot satisfy the gate. Use subsets only for debugging, `OFF == CLEAN` and activation. If a candidate fails or hits a stop criterion, fix it or try another mechanism until the gate is met. The only early exit is `blocked` for an infrastructure, permission or environment failure with no workaround. Record exact evidence and the condition for resuming.
 
-For a final report, follow [the reporting rules](references/workflow.md#final-report) for the single Excel-style SPEC06 table (`xpf plot-spec`), rendered Mermaid diagrams, evidence labels, Top-1 and Top-3 exclusions and verified CI, branch, PR and commit history.
+## Workflow
+
+Check [host, worktree and ledger access](references/cli.md#ledger-access) before querying. Only writers need the directory lock. Resume by ID with `show`.
+
+Follow the [evaluation and CI rules](references/workflow.md#completion-gate) and [platform checks](references/workflow.md#platform-checks). Use native GEM5 statistics or the [perf-analysis](../perf-analysis/) RTL guides as appropriate.
 
 Record each stage immediately with [`skills/perf-explore/scripts/cli.py`](scripts/cli.py). From outside the repository, invoke the script by absolute path. See the [CLI reference](references/cli.md) for commands and fields and the [case studies](references/cases.md) for archived sources and limits on the evidence.
 

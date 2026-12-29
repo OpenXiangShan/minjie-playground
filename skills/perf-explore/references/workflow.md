@@ -2,22 +2,25 @@
 
 **The final report must be written in Chinese.** Use the [four-part format](#final-report).
 
-**Evaluate, rank and report using the full SPEC06 `0.3cov` score** (145/145 valid checkpoints per arm, official weights and scoring). Use subsets only for debugging, `OFF == CLEAN` and activation. An incomplete batch has no suite score.
+Evaluate the net performance of a mechanism on the current XiangShan baseline. Respect the user's goals, budget and authorization. Historical gains apply only to their original settings.
 
-- Prefer the target repository's standard CI. Record the run ID or URL and raw artifacts for each arm in the report and iteration `evidence.ci_run`. Check build runners and distributed workers before dispatch. Never schedule on `node033` or `node035`.
-- If the branch is unpublished or CI cannot guarantee those exclusions, run all 145 points on admitted nodes using the repository's official runner and scorer. Label this non-CI `0.3cov`, set `evidence.ci_run` to `null` and record the reason, commands, manifest, weights, raw output and CI rerun instructions.
-- `1.0cov` always requires target CI. If that CI cannot comply, mark it blocked.
+## Completion Gate
 
-Find a reproducible net performance gain that can be implemented on the current XiangShan, GEM5 or RTL baseline. Propose explanations, seek counterexamples and design experiments whose results can change the next decision. Respect the user's goals, budget and authorization. Apply this workflow to prefetching, replacement, branch prediction, the front end, the load/store unit, memory dependence prediction, scheduling and back-end execution. Case-specific parameters and historical gains apply only to their original settings.
+**Do not end the exploration, deliver a final conclusion or mark the run `completed` until at least one full `0.3cov` performance evaluation is verified.** Compare the candidate against an unmodified CLEAN baseline. Both arms must pass integrity and DiffTest checks on the same 145/145 SPEC06 checkpoints. Use the official weights and scorer for evaluation and ranking. A valid positive or negative result counts. An incomplete batch has no suite score.
+
+Literature review, static analysis, offline shadow replay and small subsets cannot satisfy the gate. Use subsets only for debugging, `OFF == CLEAN` and activation. If a candidate falls short or hits a stop criterion, fix it or switch to the next mechanism and continue until the gate is met.
+
+The **only early exit** is `blocked` when essential infrastructure, permissions or the environment are unavailable and no workaround exists. Record the exact failure evidence and the condition for resuming. Never mark an incomplete run `completed`.
+
+Prefer target CI and record each arm's run ID or URL and raw artifacts in the report and `evidence.ci_run`. If the branch is unpublished or CI cannot exclude node033 and node035 from builds and workers, use the official runner and scorer on admitted nodes. Label this non-CI `0.3cov`, set `evidence.ci_run` to `null` and record the reason and CI rerun steps. `1.0cov` requires target CI.
 
 ## Check prior work before framing the question
 
 In a generated task, use the Bash function `ledger` defined above. Otherwise, replace `ledger` in the examples with `skills/perf-explore/scripts/cli.py` from the repository root or its absolute path from another directory. Set `run` to your run ID and replace `/absolute/path` with the directory containing your JSON files.
 
 1. Inspect `git status --short --branch`, `git worktree list --porcelain`, current tasks and active controllers. Protect uncommitted work. If isolation is needed, create a worktree on a conventionally named branch. Keep temporary files under `~/.tmp`. Never simulate on node033 or node035. Use the target repository's resource admission tools for remote execution.
-2. Verify `hostname -s`, the worktree revision and the bound database path before querying or resuming. `open27` has lacked `/nfs/home/share/perf-explore`. Check the mount on an admitted compute node such as `node030`. Reads need a readable database and SQLite locking. Writes also need directory permissions for `<db>.lock`. If locking is unreliable, use a consistent offline snapshot under `~/.tmp` with both ledger overrides.
-3. For an existing task, resume with `ledger show runs <id>` and `ledger show papers <paper-id>` when linked. Read current records even if the saved task describes an older hypothesis. For discovery use separate short queries such as `ledger query FDIP` and `ledger query rejected`. Check the revision, original logs, and archived sources before reusing results.
-4. Choose one entry path. With a paper, use `ledger paper` then `ledger start --paper-id <returned-id> --title ... --goal ...` and diagnose the baseline. Starting from a bottleneck, use `ledger start --title ... --goal ...`, diagnose, register the paper and link it with `ledger update run "$run" --data '{"paper_id":"returned-id"}'`. Supply the worktree and budget. Keep updating the returned run and task file.
+2. Check [host, worktree and ledger visibility](cli.md#ledger-access). Resume by ID with `ledger show runs <id>` and, if linked, `ledger show papers <id>`. Use short queries like `ledger query FDIP` for discovery. Verify revisions, `artifact_path` and `log_path` before reusing evidence.
+3. For new work, register the goal, budget and worktree with `ledger start`. Link a known paper with `--paper-id` or diagnose the bottleneck first and link the paper later with `ledger update run`. Keep the returned run ID and task file.
 
 ## Identify the bottleneck and estimate the headroom
 
@@ -25,8 +28,8 @@ Before committing to a mechanism, identify the operation that costs cycles on th
 
 - Locate the main remaining stalls using weighted cycles per instruction (CPI), retirement stalls from TEA and dispatch pressure from DIP. Inspect key workloads, checkpoints with gains and regressions, and hot program counters (PCs). Check counter definitions, normalization denominators, warmup carry-in and overlap. Take the union of overlapping TEA bits without double counting. Correlation alone cannot establish how many cycles are recoverable.
 - Trace the implementation from inputs through training, lookup, decision and application to feedback or recovery. Identify what the baseline already does and what is missing. Frequent events may be off the critical path.
-- If the available headroom is unclear, start with a minimal read-only probe, a targeted counterexample or a conditional oracle. State which constraint the oracle removes, which timing constraints remain and whether it uses information unavailable to real hardware. If the bound is small, narrow the scope, change direction or stop. If the bound is large but the candidate is weak, check coverage, timing and cost. A conditional model cannot establish a mathematical upper bound for every implementation.
-- Use a small set of representative points only for fast debugging, `OFF == CLEAN` equivalence and confirming mechanism activation or diagnosing a specific bottleneck. Once a candidate is functionally verified and ready to be evaluated or ranked, run the full `0.3cov` checkpoint set with official weights and scoring so decisions and reports rest on the `0.3cov` score rather than a small subset. Keep any small-subset observations strictly labeled as diagnostic.
+- If the available headroom is unclear, start with a minimal read-only probe, a targeted counterexample or a conditional oracle. State which constraint the oracle removes, which timing constraints remain and whether it uses information unavailable to real hardware. If the bound is small, narrow the scope or change direction. If the bound is large but the candidate is weak, check coverage, timing and cost. A conditional model cannot establish a mathematical upper bound for every implementation.
+- Freeze a holdout before tuning. Reserve enough budget for the [Completion Gate](#completion-gate).
 
 Record the profile, headroom estimate and critical-path hypothesis in the current run.
 
@@ -75,40 +78,10 @@ Use the target project's build, unit test, simulation, CI and diagnostic command
 
 ## Platform checks
 
-**GEM5.** Start with one checkpoint using the target build and profile. This diagnostic example follows XS-GEM5 KMHv3 with a single-core dedup NEMU REF. Set absolute paths for `GEM5_ROOT`, `CPT`, `REF` and `BIN`, check the revision's flags, and supply `--gcpt-restorer` for profiles without an embedded restorer. Use fresh output directories per arm. The fixed-seed driver runs inside GEM5.
+Run CLEAN, OFF (patch disabled) and ON (same patch enabled) with matching inputs, seed, REF and measurement window. Require successful termination, complete statistics and DiffTest enabled with zero mismatches at every point. Require identical cycles, instructions and common simulated counters for CLEAN and OFF. Confirm actual ON actions on a stress point and none in OFF.
 
-```bash
-(
-  set -eu
-  case "$(hostname -s)" in node033|node035) exit 1 ;; esac
-  export GEM5_ROOT GCBV_REF_SO="$REF" TMPDIR="$HOME/.tmp" PYTHONDONTWRITEBYTECODE=1
-  mkdir -p "$TMPDIR"
-  out=$(mktemp -d "$TMPDIR/kmhv3.XXXXXXXX")
-  echo "$out"
-  cd "$out"
-  cat > driver.py <<'DRIVER'
-import os, runpy, sys
-from _m5 import core
-core.seedRandom(1)
-configs = os.path.join(os.environ["GEM5_ROOT"], "configs")
-sys.path.insert(0, configs)
-runpy.run_path(os.path.join(configs, "example", "kmhv3.py"), run_name="__m5_main__")
-DRIVER
-  "$BIN" --outdir="$out/m5out" "$out/driver.py" \
-    --generic-rv-cpt="$CPT" --difftest-ref-so="$REF" --enable-difftest --enable-mem-dedup \
-    --dramsim3-ini="$GEM5_ROOT/ext/dramsim3/xiangshan_configs/xiangshan_DDR4_8Gb_x8_3200_2ch.ini" \
-    --warmup-insts-no-switch=2000000 --maxinsts=6000000 --enable-fdip >run.log 2>&1
-)
-```
-
-1. Record the command, exit status, hashes, seed and `m5out/config.ini`. Require exit 0, final `a thread reached the max instruction count`, NEMU DiffTest enabled with the intended REF, zero mismatches and no panic, fatal error or assertion. Startup banners and `GOOD TRAP` cannot establish this terminal condition.
-2. Require two complete `m5out/stats.txt` dumps (warmup + ROI). Check `system.cpu.committedInsts` in both, allowing for retirement granularity. Here 6M is the total cap, leaving about 4M after 2M warmup. Use only the second dump for ROI cycles, CPI and TEA/DIP analysis. Track warmup actions separately because state carries over.
-3. Run CLEAN (unmodified), OFF (patched, disabled), and ON (same patched binary, enabled) with matching inputs and seed. Require zero drift between CLEAN and OFF in cycles, instructions and all common simulated counters in both dumps. Document exclusions such as `host*` and new probes. Check observer neutrality too.
-4. Verify prerequisites in every arm. For IP-CaT, keep `--enable-fdip` in all three, add the tested switch only to ON and check per-slice `instPrefetchFills` against `npipApplied`. Require no OFF applications and actual ON actions on a stress point. A zero-action experiment cannot rank a mechanism.
-
-A diagnostic iteration payload can be as small as `{"metrics":{"scope":"debug","seed":1,"gain":null},"evidence":{"ci_run":null,"log":"/absolute/path/run.log"}}`. Replace the path and attach the two dumps and equivalence audit.
-
-**RTL.** Use the target RTL runner, matching REF, workload, configuration and hardware-specific completion checks. Verify DiffTest and the measured interval independently. For two-phase `simulator_err.txt` counters, compare the second occurrence after confirming the reset boundary. See the [RTL IPC guide](../../perf-analysis/workflow-ipc-compare-en.md). Check signal wiring, recovery, coherence, ports and timing before interpreting gains.
+- **GEM5.** Check `m5out/config.ini`, NEMU REF and the final exit reason. For a two-phase KMHv3 run, require `a thread reached the max instruction count` and two complete `m5out/stats.txt` dumps. Check `system.cpu.committedInsts` in both. Use the second dump for ROI metrics and account for warmup state separately.
+- **RTL.** Use the target RTL runner, REF, completion criteria and ROI. For two-phase `simulator_err.txt` counters, verify the reset boundary before using the second occurrence. Follow the [RTL IPC guide](../../perf-analysis/workflow-ipc-compare-en.md) and check wiring, recovery and coherence.
 
 ## Diagnose disappointing results in order
 
@@ -140,15 +113,15 @@ If misses, replays or violations fall without a speedup, check whether more expe
 | Simple filters cannot distinguish patterns and a real bottleneck remains | Classify residual patterns and replay minimal cases, then design finite-state mechanisms and screen them online | Reject candidates whose offline accuracy fails to yield cycle savings |
 | The idea holds but data timing, age representation or cost is a poor fit | Use an earlier legal data source or rewrite with native structures while retaining the key action | Stop if realistic port or latency limits erase the gain |
 | A mechanism helps alone but hurts in combination | Hold other factors fixed, run four-way, orthogonal or leave-one-out ablations, and inspect routing and shared resources | Remove complexity that adds no stable marginal gain |
-| Headroom is small, guardrails repeatedly fail, the hypothesis is falsified or the budget is exhausted | Mark the result `rejected` or `blocked` and record reusable lessons | Distinguish an ineffective mechanism from insufficient evidence |
+| Headroom is small, guardrails repeatedly fail or the hypothesis is falsified | Mark the candidate `rejected` and record the cause | Move to the next mechanism if the gate is unmet |
 
-Avoid random parameter changes without a diagnosed cause. Use a first regression to guide diagnosis. Continue only with new evidence and remaining budget. When two factors change together, report their joint effect and separate them in the next ablation. Do not assign unsupported shares of the gain to individual factors.
+Avoid random parameter changes without a diagnosed cause. Use a first regression to guide diagnosis. Respect the authorized budget. Request more resources if needed and keep the run open. When two factors change together, report their joint effect and separate them in the next ablation. Do not assign unsupported shares of the gain to individual factors.
 
 ## Record progress and validate the result
 
 Update the ledger at registration, during execution, after each iteration, when identifying a root cause or choosing the next step, and at the final decision or stop. While a batch runs, record the number of completed points, current scope, log paths and blockers. Never present a partial sample as a full result. Read back each update with `ledger show`. Check the latest history and reuse successful points before the next iteration.
 
-Use `running` for work in progress, `completed` for a finished experiment, `promising` for a candidate worth pursuing, `rejected` for a deliberate stop and `blocked` for work that cannot proceed. A completed experiment still needs a separate adoption decision.
+Keep the run `running` while evaluating candidates. Use `promising` or `rejected` for individual iterations. Apply the [Completion Gate](#completion-gate) to `completed` and `blocked`. Adoption is a separate decision.
 
 ```bash
 ledger update iteration "$iteration" --data @/absolute/path/result.json
@@ -173,7 +146,7 @@ Use the following result structure as a guide. Express ratios as decimal fractio
 }
 ```
 
-Independently recompute the official scores. Freeze a holdout before tuning. Report wins, losses and ties at program and checkpoint level, the worst program and slice, and concentration of positive contributions. Remove the Top-1 and Top-3 positive contributors in turn and recompute on the remaining programs with the same aggregation rule. Name the exclusions, denominator and weights. Label these sensitivity checks separately. If the gain reverses or a holdout collapses, investigate before promotion. Constable gained 0.95% on 14 screening points and lost 13.01% on four held-out points. Neither subset establishes a suite result. Preserve negative results and leave adoption to a separate decision.
+Independently recompute the official scores. Report wins, losses and ties by program and checkpoint, the worst regressions and the share of gains from leading programs. Recompute without the Top-1 and Top-3 positive contributors separately, naming exclusions, remaining counts and weights. Keep the same aggregation rule and label these as sensitivity checks. Investigate reversals before adoption.
 
 ## Final report
 
@@ -181,11 +154,7 @@ Independently recompute the official scores. Freeze a holdout before tuning. Rep
 
 Write one standalone Markdown document about the paper and the microarchitecture experiments. Keep PR reviews, tool trials and workflow feedback out of it. Default to `runs/<id>/report.md` and record the absolute report path in the run's `artifact_path`.
 
-Open with a brief blockquote summarizing the decision, key results and evidence limits. Separate the four parts below with horizontal rules. Use compact tables. Apply the four literal Chinese evidence tags from the [example](report-example.md) to distinguish measurement, source inspection, estimates pending validation and inferences pending validation. Mark unknowns explicitly.
-
-Render each native Mermaid chart before delivery. Use `flowchart` for the mechanism and `xychart-beta` for representative gains, losses, ablations and slice contributions. Include units and a `y=0` line with one zero per category. Inspect the SVG for overlapping or clipped labels and check axis ranges. Use at least three diagrams in full reports and two in diagnostic reports.
-
-See the [Chinese IP-CaT report](report-example.md) for an example of the four-part structure, concise prose, Mermaid charts and original English counter names. Its results are specific to that experiment. Use the current run's measurements and cite actual artifact paths.
+Open with a brief decision, results and evidence limits. Separate the four parts with horizontal rules. Use the four Chinese evidence tags in the [IP-CaT example](report-example.md) for measurements, source inspection, estimates pending validation and inferences pending validation. Mark unknowns explicitly. Render and inspect Mermaid diagrams before delivery.
 
 Keep per-input and per-checkpoint tables, verbose audit logs, SHA-256 hashes, host lists and long reproduction scripts in the evidence directory or ledger. End with a brief index of artifacts, CI status and reproduction instructions.
 
@@ -195,28 +164,20 @@ Describe the microarchitectural problem, the key insight and how the design work
 
 ### Part 2: Experimental results comparison, area estimate, and timing/implementation risks
 
-- Report the full `0.3cov` score, controls, completion counts, formula, weights, CI status and sensitivity checks above. Distinguish score/GHz from IPC. In a diagnostic report show only measured entries and identify missing evidence. Never infer missing values.
-- Use **one Excel-style four-column table** for the final baseline and candidate, in official order (12 INT, 17 FP, INT/FP/Total summaries). Never split the 29 SPEC06 items into two vertical INT/FP `xychart-beta` bar charts. Keep a measured subset in one table too.
-- Use the separate `xs-paper-flow` tool (`xpf` or its `scripts/xpf` entry point) with one unrounded input. See its `docs/report_standard.md`. Supply `metric` (`score` or `ipc`), platform, scope, points, baseline, candidate, verified `base_ref`, `opt_ref`, run and `rows` with `name`, `base` and `opt`. Check official summaries against the archive. Keep the workbook formulas and signed data bars.
-
-```bash
-xpf plot-spec spec.json --out-png spec.png --out-xlsx spec.xlsx \
-  --out-lake-html spec.html --out-md spec.md
-```
-
-- Keep one `<!-- SPEC06_EXCEL_TABLE_START -->` / `<!-- SPEC06_EXCEL_TABLE_END -->` pair. Index the PNG, XLSX and Lake HTML outside it. For an authorized Yuque publication, replace only the anchored region in a publishing copy with the checked Lake table or uploaded PNG. Retain native Mermaid, verify the rendered result and links, and keep local paths and relative Markdown links out of online embeds. Preparing files grants no permission to publish.
+- Report both `0.3cov` scores, formula, weights, controls, completion counts, correctness and sensitivity checks. Distinguish score/GHz from IPC.
+- Use **one Excel-style SPEC06 table** for all 29 programs in official order (12 INT, 17 FP, group and total summaries). Never split INT and FP into separate charts. Generate the baseline, candidate and delta columns from unrounded data with `xpf plot-spec`. Keep one `SPEC06_EXCEL_TABLE_START` / `SPEC06_EXCEL_TABLE_END` pair and link the PNG, XLSX and Lake HTML alongside it.
 - Estimate state bits, table entries, SRAM/CAM storage, added logic and wiring. Assess timing and critical paths, port contention, power, coherence and recovery. Separate source counts and measurements from estimates and unverified risks.
 
 ### Part 3: Detailed mechanism breakdown
 
 Give each implemented mechanism its own subsection. Explain its trigger, data and control flow, code location and switch. Explicitly label every adaptation, filter or guard absent from the paper with the Chinese equivalent of **[Not in paper]** and explain why it was added.
 
-Trace at least one positive and one negative case from actual activation through counter changes and critical stalls to cycles and performance. If a sign is absent, document the gap and avoid inventing examples. For each mechanism, include a Mermaid diagram and measured ablation or incremental performance data against the baseline and immediate parent. Show gains and losses, relate them to counters, and distinguish evidence from hypotheses. If only a joint effect is measured, report that limitation and obtain the missing ablation before attributing individual effects.
+For each mechanism, include a Mermaid diagram and measured ablations against the baseline and immediate parent. Trace a win and a loss from activation through counters and stalls to cycles. Identify missing cases or ablations and attribute only effects the measurements isolate.
 
 ### Part 4: Future directions
 
 Tie each proposed experiment to a measured cause, unresolved bottleneck or limitation. Specify prerequisites, expected signals and the criteria for continuing or stopping.
 
-Include a mandatory engineering provenance table here or in the opening summary, one row per baseline and candidate. Record the repository, branch, measured commit, patch/configuration, PR, CI run ID and raw artifact paths. Verify links against remote refs, PR scope and CI inputs, terminal status and scores. Separate workflow revisions and later cleanup commits from measured code. Never fabricate links, IDs, pushes, PRs or CI results. Mark local-only, non-CI and unverified items explicitly with archive paths.
+Include an engineering provenance table with one row per arm. Record repository, branch, measured commit, patch, configuration, PR, CI run, commands and raw artifacts. Verify remote refs, PR scope, CI inputs, status and scores. Never invent branches, commits, PRs, links, pushes or CI results. Mark local, non-CI and unverified items explicitly.
 
 Update the run status, conclusion, lessons and final artifact path. Verify with `ledger show runs "$run"` and a short mechanism query. Maintain a single conclusion in the report and its ledger record.
