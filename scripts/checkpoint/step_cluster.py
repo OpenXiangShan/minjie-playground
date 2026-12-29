@@ -75,7 +75,7 @@ def _execute(command, log_dir):
         subprocess.run(command, stdout=out, stderr=err, check=True)
 
 
-def _sha(path):
+def sha256(path):
     digest = hashlib.sha256()
     with Path(path).open('rb') as stream:
         for block in iter(lambda: stream.read(1024*1024), b''):
@@ -88,7 +88,7 @@ def run_looppoint_cluster(*, simpoint_bin, bbv, output, workload, input_sha256, 
     output = Path(output)
     if output.exists():
         raise FileExistsError(f'refusing to overwrite existing cluster results: {output}')
-    bbv_sha, binary_sha = _sha(bbv), _sha(simpoint_bin)
+    bbv_sha, binary_sha = sha256(bbv), sha256(simpoint_bin)
     with TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
         command = looppoint_command(simpoint_bin, bbv, work)
@@ -97,14 +97,14 @@ def run_looppoint_cluster(*, simpoint_bin, bbv, output, workload, input_sha256, 
             _execute(command, log_dir)
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(f'SimPoint failed ({exc.returncode}); inspect {log_dir}') from exc
-        if _sha(bbv)!=bbv_sha or _sha(simpoint_bin)!=binary_sha:
+        if sha256(bbv)!=bbv_sha or sha256(simpoint_bin)!=binary_sha:
             raise ValueError('SimPoint executable or BBV changed during clustering')
         outputs = {}
         for name in ('simpoints0', 'weights0', 'labels0'):
             path = work/name
             if not path.is_file() or not path.stat().st_size:
                 raise ValueError(f'SimPoint did not produce {name}')
-            outputs[name] = _sha(path)
+            outputs[name] = sha256(path)
         receipt = dict(status='SIMPOINT_FINISHED', workload=workload, input_sha256=input_sha256,
                        bbv_sha256=bbv_sha, binary_sha256=binary_sha, command=command, outputs=outputs)
         (work/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')

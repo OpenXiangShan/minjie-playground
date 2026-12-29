@@ -1,7 +1,6 @@
 """Consume a complete frontend profile without rerunning loop discovery."""
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -11,17 +10,10 @@ import time
 
 from sampling_compatibility import check_sampling_compatibility, emit_compatibility_warnings
 
-from looppoint_metadata import (build_profile_report, build_looppoint_metadata,
+from step_cluster import looppoint_command, sha256
+from looppoint_metadata import (build_profile_report,
                                 validate_complete_profile, write_metadata,
                                 write_simpoint_bbv)
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open('rb') as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b''):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _json(path, value):
@@ -110,7 +102,7 @@ def run_middle_stage(*, profile_path, output_dir, simpoint_bin, warmup_regions=1
         'source_profile': str(profile_path), 'source_profile_sha256': sha256(profile_path),
         'region_count': len(rows), 'harts': 2,
         'implementation_sha256': {name: sha256(Path(__file__).with_name(name))
-                                  for name in ('looppoint_middle.py', 'looppoint_metadata.py',
+                                  for name in ('looppoint_middle.py', 'looppoint_metadata.py', 'step_cluster.py',
                                                'sampling_compatibility.py')},
         'filter_policy': 'consume frontend filtered bbv/work without additional filtering',
         'profile_completion': 'producer complete footer and work totals validated',
@@ -138,7 +130,6 @@ def run_middle_stage(*, profile_path, output_dir, simpoint_bin, warmup_regions=1
         _json(output / 'feature-map.json', feature_ids)
         manifest['bbv_sha256_before'] = sha256(bbv)
         # Compatibility entry for standalone legacy profiles, not the SCFG/DCFG path.
-        from step_cluster import looppoint_command
         command = looppoint_command(binary, bbv, output, cpu_bind, mem_bind)
         manifest['command'] = command
         _json(manifest_path, manifest)
@@ -152,9 +143,7 @@ def run_middle_stage(*, profile_path, output_dir, simpoint_bin, warmup_regions=1
             raise ValueError('SimPoint clustering input changed during clustering')
         if sha256(archived_profile) != manifest['source_profile_sha256']:
             raise ValueError('archived frontend profile changed during clustering')
-        # Validate all outputs before publishing checkpoint targets.
-        build_looppoint_metadata(rows, output / 'simpoints0', output / 'weights0',
-                                  labels_path=output / 'labels0', warmup_regions=warmup_regions)
+        # write_metadata validates labels and weights before writing either file.
         metadata = write_metadata(
             archived_profile, output / 'simpoints0', output / 'weights0',
             output / 'looppoint.json', output / 'looppoint.targets.tsv',

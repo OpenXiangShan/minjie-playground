@@ -7,7 +7,6 @@ checkpoint validation. No workload timeout or fabricated review is introduced.
 """
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,15 +14,9 @@ import shutil
 import subprocess
 import sys
 
+from step_cluster import sha256 as sha
+
 THROUGH = ('maps', 'regions', 'checkpoints', 'performance')
-
-
-def sha(path):
-    h = hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            h.update(block)
-    return h.hexdigest()
 
 
 def write_json(path, data):
