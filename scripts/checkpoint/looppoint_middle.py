@@ -137,20 +137,9 @@ def run_middle_stage(*, profile_path, output_dir, simpoint_bin, warmup_regions=1
         feature_ids = write_simpoint_bbv(rows, bbv)
         _json(output / 'feature-map.json', feature_ids)
         manifest['bbv_sha256_before'] = sha256(bbv)
-        command = [str(binary), '-loadFVFile', str(bbv), '-inputVectorsGzipped',
-                   '-saveSimpoints', str(output / 'simpoints0'),
-                   '-saveSimpointWeights', str(output / 'weights0'),
-                   '-saveLabels', str(output / 'labels0'),
-                   '-dim', '100', '-maxK', '50', '-numInitSeeds', '5',
-                   '-iters', '1000', '-seedkm', '123456', '-seedproj', '654321',
-                   '-fixedLength', 'on']
-        if cpu_bind is not None or mem_bind is not None:
-            prefix = ['numactl']
-            if cpu_bind is not None:
-                prefix.append(f'--cpunodebind={cpu_bind}')
-            if mem_bind is not None:
-                prefix.append(f'--membind={mem_bind}')
-            command = prefix + command
+        # Compatibility entry for standalone legacy profiles, not the SCFG/DCFG path.
+        from step_cluster import looppoint_command
+        command = looppoint_command(binary, bbv, output, cpu_bind, mem_bind)
         manifest['command'] = command
         _json(manifest_path, manifest)
         with (output / 'cluster.out.log').open('w') as out, (output / 'cluster.err.log').open('w') as err:

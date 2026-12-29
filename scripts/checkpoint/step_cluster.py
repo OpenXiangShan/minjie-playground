@@ -1,4 +1,8 @@
 import argparse
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import os
 import random
 import subprocess
@@ -31,33 +35,80 @@ def build_cluster_command(*,
                           num_init_seeds: int = 2,
                           projection_dim: int | None = None,
                           exact_max_k: bool = False) -> list[str]:
-    output_dir = cluster_dir(archive_root, workload)
-    command = [
-        "numactl",
-        f"--cpunodebind={cpu_bind}",
-        f"--membind={mem_bind}",
-        simpoint_bin,
-        "-loadFVFile",
-        os.path.join(profiling_dir(archive_root, workload), "simpoint_bbv.gz"),
-        "-saveSimpoints",
-        os.path.join(output_dir, "simpoints0"),
-        "-saveSimpointWeights",
-        os.path.join(output_dir, "weights0"),
-        "-inputVectorsGzipped",
-        "-maxK",
-        str(max_k_for_workload(workload, max_k, exact=exact_max_k)),
-        "-numInitSeeds",
-        str(num_init_seeds),
-        "-iters",
-        "1000",
-        "-seedkm",
-        str(seedkm),
-        "-seedproj",
-        str(seedproj),
-    ]
+    return _simpoint_command(
+        simpoint_bin, os.path.join(profiling_dir(archive_root, workload), 'simpoint_bbv.gz'),
+        cluster_dir(archive_root, workload), cpu_bind=cpu_bind, mem_bind=mem_bind,
+        max_k=max_k_for_workload(workload, max_k, exact=exact_max_k), seedkm=seedkm,
+        seedproj=seedproj, num_init_seeds=num_init_seeds, projection_dim=projection_dim)
+
+
+def _simpoint_command(binary, bbv, output, *, max_k, seedkm, seedproj, num_init_seeds,
+                      projection_dim, cpu_bind, mem_bind, labels=False):
+    command = []
+    if cpu_bind is not None or mem_bind is not None:
+        command.append('numactl')
+        if cpu_bind is not None:
+            command.append(f'--cpunodebind={cpu_bind}')
+        if mem_bind is not None:
+            command.append(f'--membind={mem_bind}')
+    command.extend([str(binary), '-loadFVFile', str(bbv),
+                    '-saveSimpoints', os.path.join(output, 'simpoints0'),
+                    '-saveSimpointWeights', os.path.join(output, 'weights0'),
+                    '-inputVectorsGzipped', '-maxK', str(max_k), '-numInitSeeds', str(num_init_seeds),
+                    '-iters', '1000', '-seedkm', str(seedkm), '-seedproj', str(seedproj)])
     if projection_dim is not None:
-        command.extend(["-dim", str(projection_dim)])
+        command.extend(['-dim', str(projection_dim)])
+    if labels:
+        command.extend(['-saveLabels', os.path.join(output, 'labels0'), '-fixedLength', 'on'])
     return command
+
+
+def looppoint_command(binary, bbv, output, cpu_bind=None, mem_bind=None):
+    # Preserve the original LoopPoint policy, independent of classic SimPoint defaults.
+    return _simpoint_command(binary, bbv, output, max_k=50, seedkm=123456, seedproj=654321,
+                             num_init_seeds=5, projection_dim=100, cpu_bind=cpu_bind,
+                             mem_bind=mem_bind, labels=True)
+
+
+def _execute(command, log_dir):
+    with (Path(log_dir)/'cluster.out.log').open('w') as out, (Path(log_dir)/'cluster.err.log').open('w') as err:
+        subprocess.run(command, stdout=out, stderr=err, check=True)
+
+
+def _sha(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024*1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def run_looppoint_cluster(*, simpoint_bin, bbv, output, workload, input_sha256, log_dir):
+    """Launch SimPoint without NEMU_HOME. QEMU alone interprets the three files."""
+    output = Path(output)
+    if output.exists():
+        raise FileExistsError(f'refusing to overwrite existing cluster results: {output}')
+    bbv_sha, binary_sha = _sha(bbv), _sha(simpoint_bin)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        work = Path(tmp)
+        command = looppoint_command(simpoint_bin, bbv, work)
+        (Path(log_dir)/'cluster.command.json').write_text(json.dumps(command, indent=2)+'\n')
+        try:
+            _execute(command, log_dir)
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f'SimPoint failed ({exc.returncode}); inspect {log_dir}') from exc
+        if _sha(bbv)!=bbv_sha or _sha(simpoint_bin)!=binary_sha:
+            raise ValueError('SimPoint executable or BBV changed during clustering')
+        outputs = {}
+        for name in ('simpoints0', 'weights0', 'labels0'):
+            path = work/name
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError(f'SimPoint did not produce {name}')
+            outputs[name] = _sha(path)
+        receipt = dict(status='SIMPOINT_FINISHED', workload=workload, input_sha256=input_sha256,
+                       bbv_sha256=bbv_sha, binary_sha256=binary_sha, command=command, outputs=outputs)
+        (work/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
+        work.rename(output)
 
 
 def run_cluster_step(*,
@@ -90,11 +141,7 @@ def run_cluster_step(*,
         exact_max_k=exact_max_k,
     )
 
-    with open(os.path.join(log_dir, "cluster.out.log"), "w",
-              encoding="utf-8") as out, open(
-                  os.path.join(log_dir, "cluster.err.log"), "w",
-                  encoding="utf-8") as err:
-        subprocess.run(command, stdout=out, stderr=err, check=True)
+    _execute(command, log_dir)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
