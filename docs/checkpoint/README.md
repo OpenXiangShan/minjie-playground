@@ -138,6 +138,30 @@ python3 scripts/checkpoint/generate_checkpoint.py \
   --resume-after auto
 ```
 
+## Reproducible clustering and SMT evaluation
+
+Both generation and `step_cluster.py` accept `--seedkm` and `--seedproj`,
+defaulting to 123456 and 654321. Use one archive per seed pair. Reusing
+a cluster requires matching seeds, effective maxK and input and output
+hashes in `cluster/<workload>/cluster.json`. For older archives, copy the
+profile and its logs into a fresh batch and resume after profiling.
+Multi-hart checkpointing uses `simpoint_bbv_meta.tsv` when present.
+
+Run `python3 scripts/checkpoint/mc_eval.py --plan plan.json --out results`.
+The JSON plan has an absolute `archive` path, `harts` (2 or 4) and a `runs`
+array. Each run specifies `directory`, `cohort`, `workload`, `point`, `window`
+and `target`. Use `cycle_aligned` with `warmup_cycles` and an ROI cycle
+target, or `any` for the cumulative gem5 instruction limit. Each directory
+needs `config.ini`, `stats.txt`, `result.json` with exit code `rc`, and
+`run.log` or `run.log.zst` (requires zstd).
+
+The 0.3 subset takes the shortest descending weight prefix reaching 0.3,
+breaking ties in SimPoint order. `scores.json` normalizes each complete set
+by its actual weight sum. Missing points, single-dump smoke runs, invalid
+runs and quarantined runs block that set's score. Quarantine covers restore
+warnings and hart progress skew above `imbalance_limit` (default 0.5,
+measured as 1 − minimum / maximum committed instructions).
+
 ## Naming Rules
 
 - In single-file mode, when `--name` is not provided, the workload name is

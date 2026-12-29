@@ -2,9 +2,11 @@ import argparse
 import json
 import os
 import re
+from decimal import Decimal, InvalidOperation
 from itertools import product
 from pathlib import Path
 
+from generate_checkpoint import batch_path
 from generate_checkpoint import checkpoint_list_path
 from generate_checkpoint import checkpoint_stage_name
 from generate_checkpoint import cluster_stage_name
@@ -56,24 +58,54 @@ def profiling_instrs(profiling_log, spec_app, using_step_layout=False):
 
 
 def cluster_weight(cluster_path, spec_app):
-    points = {}
-    weights = {}
+    """Join by cluster ID. Keep every nonempty cluster, including tiny weights."""
+    directory = batch_path(cluster_path, spec_app)
 
-    weights_path = Path(cluster_path) / spec_app / "weights0"
-    simpoints_path = Path(cluster_path) / spec_app / "simpoints0"
+    def rows(name):
+        path = batch_path(directory, name)
+        result = {}
+        for line in path.read_text().splitlines():
+            value, cid = line.split()
+            if not cid.isdecimal() or int(cid) in result:
+                raise ValueError(f"invalid or duplicate cluster ID in {path}: {cid}")
+            result[int(cid)] = value
+        return result
 
-    with weights_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            weight, cluster_id = line.split()
-            weights[cluster_id] = weight
+    points, weights = rows("simpoints0"), rows("weights0")
+    if not points or points.keys() != weights.keys():
+        raise ValueError(f"empty or unmatched cluster IDs in {directory}")
+    joined = {point: weights[cid] for cid, point in points.items()}
+    if len(joined) != len(points):
+        raise ValueError(f"duplicate SimPoint in {directory}")
+    validate_points(joined)
+    return joined
 
-    with simpoints_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            point, cluster_id = line.split()
-            if float(weights[cluster_id]) > 1e-4:
-                points[point] = weights[cluster_id]
 
-    return points
+def validate_points(points):
+    try:
+        weights = {p: Decimal(str(w)) for p, w in points.items()}
+    except InvalidOperation as error:
+        raise ValueError("invalid point weight") from error
+    if any(not p.isdecimal() or str(int(p)) != p or not w.is_finite() or
+           not 0 < w <= 1 for p, w in weights.items()):
+        raise ValueError("invalid point ID or weight")
+    if abs(sum(weights.values()) - 1) > Decimal("0.00001"):
+        raise ValueError("full point weights must sum to one")
+    return weights
+
+
+def select_points(points, coverage_limit=None):
+    """Take the shortest descending prefix, preserving input order for ties."""
+    weights = validate_points(points)
+    limit = Decimal(str(coverage_limit)) if coverage_limit is not None else None
+    selected = {}
+    total = Decimal(0)
+    for point in sorted(weights, key=weights.get, reverse=True):
+        selected[point] = points[point]
+        total += weights[point]
+        if limit is not None and total >= limit:
+            break
+    return selected, float(total)
 
 
 def build_workload_metadata(profiling_log, cluster_path, spec_app):
@@ -92,19 +124,8 @@ def write_json_file(target_path, payload):
 def build_aggregated_json(json_result, coverage_limit=None):
     result = {}
     for workload, info in json_result.items():
-        result[workload] = {
-            "insts": info["insts"],
-            "points": {},
-        }
-        cumulative_weight = 0.0
-        sorted_points = sorted(info["points"].items(),
-                               key=lambda item: float(item[1]),
-                               reverse=True)
-        for point, weight in sorted_points:
-            result[workload]["points"][point] = weight
-            cumulative_weight += float(weight)
-            if coverage_limit is not None and cumulative_weight >= coverage_limit:
-                break
+        selected, total = select_points(info["points"], coverage_limit)
+        result[workload] = {**info, "points": selected, "raw_weight_sum": total}
     return result
 
 
@@ -142,7 +163,7 @@ def per_checkpoint_generate_worklist(cpt_path, target_path, json_result):
                                          if entry.is_dir()):
                 workload = workload_dir.name
                 point = checkpoint_dir.name
-                if point not in json_result[workload]["points"]:
+                if workload not in json_result or point not in json_result[workload]["points"]:
                     continue
                 rel_path = checkpoint_dir.relative_to(checkpoint_root).as_posix()
                 name = f"{workload}_{point}"
