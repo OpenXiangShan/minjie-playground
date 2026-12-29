@@ -82,7 +82,7 @@ class LoopPointPipelineTests(unittest.TestCase):
     def test_looppoint_rejects_non_paper_max_k_override(self):
         import step_looppoint as stage
         with self.assertRaisesRegex(ValueError, "fixes SimPoint maxK at 50"):
-            stage.run_looppoint_pipeline(
+            stage.run_legacy_looppoint_pipeline(
                 archive_root='unused', workload='demo', workload_bin='demo.bin',
                 interval=10, copies=2, qemu_memory='64M', max_k=60,
                 app_range='0x1000:0x2000', marker_range='0x1000:0x1100')
@@ -191,7 +191,7 @@ class LoopPointPipelineTests(unittest.TestCase):
                     patch.object(stage, 'resolve_qemu_memory', return_value='64M'), \
                     patch.object(stage, 'run_logged', side_effect=run), \
                     patch.object(stage, 'run_middle_stage', side_effect=middle):
-                metadata = stage.run_looppoint_pipeline(
+                metadata = stage.run_legacy_looppoint_pipeline(
                     archive_root=td, workload='lock', workload_bin='lock.bin',
                     interval=10, copies=2, qemu_memory='64M', max_k=50,
                     app_range='0x1000:0x2000', marker_range='0x1000:0x1100',

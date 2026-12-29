@@ -1130,20 +1130,7 @@ def run_workload(*,
 
     try:
         if sampling_method == "looppoint":
-            from step_looppoint import run_looppoint_pipeline
-            print_workload_log(
-                f"[LoopPoint] start workload={workload_name} interval={interval} copies={copies}",
-                progress)
-            run_looppoint_pipeline(
-                archive_root=archive_root, workload=workload_name,
-                workload_bin=bin_path, interval=interval, copies=copies,
-                qemu_memory=effective_qemu_memory, max_k=max_k,
-                app_range=app_range, marker_range=marker_range,
-                excludes=exclude_range or [], cpu_bind=cpu_bind,
-                mem_bind=mem_bind)
-            print_workload_log(
-                f"[LoopPoint] profiling, cluster, and marker checkpoints complete workload={workload_name}",
-                progress)
+            raise ValueError("Use scfg_dcfg_adapter.run with source/image identity; legacy bin-only LoopPoint is disabled")
         elif effective_resume_after is None:
             print_workload_log(
                 f"[Profiling] start workload={workload_name} interval={interval} cpu={cpu_bind} mem={mem_bind}",
@@ -1310,6 +1297,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    # Route before legacy bin/NEMU checks: SCFG/DCFG owns source/image inputs.
+    selector = argparse.ArgumentParser(add_help=False)
+    selector.add_argument('--sampling-method', choices=['simpoint', 'looppoint'], default='simpoint')
+    selected, remaining = selector.parse_known_args()
+    if selected.sampling_method == 'looppoint':
+        from scfg_dcfg_adapter import main as run_graph_pipeline
+        return run_graph_pipeline(remaining)
     args = build_arg_parser().parse_args()
     validate_input_args(args)
 

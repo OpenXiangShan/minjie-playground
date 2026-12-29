@@ -1,4 +1,8 @@
-"""LoopPoint profiling, metadata and marker-triggered GCPT stages."""
+"""Canonical SCFG/DCFG entry plus explicitly named historical fixture helpers.
+
+run_legacy_looppoint_pipeline is retained only for historical prototype tests;
+no CLI or default production route calls its heuristic loop selector.
+"""
 import argparse
 import json
 import shutil
@@ -111,7 +115,7 @@ def validate_marker_snapshot(sidecar_path: str | Path, marker: dict) -> None:
             "did not reach the same marker occurrence")
 
 
-def run_looppoint_pipeline(*, archive_root: str, workload: str,
+def run_legacy_looppoint_pipeline(*, archive_root: str, workload: str,
                             workload_bin: str, interval: int, copies: int,
                             qemu_memory: str | None, max_k: int | None,
                             app_range: str, marker_range: str,
@@ -230,30 +234,16 @@ def run_looppoint_pipeline(*, archive_root: str, workload: str,
     return metadata
 
 
+def run_looppoint_pipeline(**options):
+    """Public path delegates to the canonical pipeline, never local loop selection."""
+    from scfg_dcfg_adapter import run
+    return run(**options)
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--archive-root", required=True)
-    parser.add_argument("--workload", required=True)
-    parser.add_argument("--workload-bin", required=True)
-    parser.add_argument("--interval", type=int, default=100_000_000)
-    parser.add_argument("--copies", type=int, default=2)
-    parser.add_argument("--qemu-memory")
-    parser.add_argument("--max-k", type=int)
-    parser.add_argument("--simpoint-bin")
-    parser.add_argument("--app-range", required=True)
-    parser.add_argument("--marker-range", required=True)
-    parser.add_argument("--exclude-range", action="append", default=[])
-    parser.add_argument("--cpu-bind", default="0")
-    parser.add_argument("--mem-bind", default="0")
-    args = parser.parse_args()
-    run_looppoint_pipeline(
-        archive_root=args.archive_root, workload=args.workload,
-        workload_bin=args.workload_bin, interval=args.interval,
-        copies=args.copies, qemu_memory=args.qemu_memory,
-        max_k=args.max_k, app_range=args.app_range,
-        marker_range=args.marker_range, excludes=args.exclude_range,
-        cpu_bind=args.cpu_bind, mem_bind=args.mem_bind, simpoint_bin=args.simpoint_bin)
+    from scfg_dcfg_adapter import main as run
+    return run()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
