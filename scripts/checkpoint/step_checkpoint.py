@@ -1,12 +1,13 @@
 import argparse
 import os
 import subprocess
+from pathlib import Path
 
+from generate_checkpoint import batch_path
 from generate_checkpoint import checkpoint_dir
 from generate_checkpoint import checkpoint_log_dir
 from generate_checkpoint import checkpoint_stage_name
 from generate_checkpoint import cluster_dir
-from generate_checkpoint import cluster_stage_name
 from generate_checkpoint import load_nemu_paths
 from generate_checkpoint import load_qemu_paths
 from generate_checkpoint import profiling_dir
@@ -27,7 +28,8 @@ def build_checkpoint_command(*,
                              workload: str,
                              interval: int,
                              cpu_bind: str,
-                             mem_bind: str) -> list[str]:
+                             mem_bind: str,
+                             simpoint_path: str) -> list[str]:
     return [
         "numactl",
         f"--cpunodebind={cpu_bind}",
@@ -42,7 +44,7 @@ def build_checkpoint_command(*,
         checkpoint_stage_name(),
         "-b",
         "-S",
-        os.path.join(archive_root, "cluster"),
+        simpoint_path,
         "--cpt-interval",
         str(interval),
         "--checkpoint-format",
@@ -57,14 +59,18 @@ def build_qemu_checkpoint_command(*,
                                   workload: str,
                                   interval: int,
                                   copies: int,
-                                  qemu_memory: str) -> list[str]:
+                                  qemu_memory: str,
+                                  simpoint_path: str) -> list[str]:
     machine = (
-        f"nemu,simpoint-path={os.path.join(archive_root, cluster_stage_name())},"
+        f"nemu,simpoint-path={simpoint_path},"
         f"workload={workload},"
         f"cpt-interval={interval},"
         f"output-base-dir={archive_root},"
         f"config-name={checkpoint_stage_name()},"
         "checkpoint-mode=SimpointCheckpoint")
+    meta = Path(profiling_dir(archive_root, workload)) / "simpoint_bbv_meta.tsv"
+    if meta.is_file():
+        machine += f",bbv-meta={meta}"
     return [
         qemu_bin,
         "-bios",
@@ -81,11 +87,18 @@ def build_qemu_checkpoint_command(*,
     ]
 
 
-def checkpoint_point_has_artifact(point_dir: str) -> bool:
-    if not os.path.isdir(point_dir):
-        return False
-    return any(name.endswith(COMPRESSED_CHECKPOINT_SUFFIXES)
-               for name in os.listdir(point_dir))
+def missing_checkpoints(archive_root, workload):
+    points = cluster_weight(Path(archive_root) / "cluster", workload)
+    missing = []
+    for point in points:
+        directory = batch_path(archive_root, checkpoint_stage_name(), workload, point)
+        files = [p for p in directory.glob(f"_{point}_*")
+                 if p.suffix in COMPRESSED_CHECKPOINT_SUFFIXES]
+        if any(p.is_symlink() for p in files):
+            raise ValueError(f"linked checkpoint in {directory}")
+        if not files or not all(p.is_file() and p.stat().st_size for p in files):
+            missing.append(point)
+    return missing
 
 
 def count_checkpoints(archive_root: str, workload: str) -> int:
@@ -105,24 +118,7 @@ def validate_outputs(archive_root: str, workload: str) -> None:
         if not os.path.exists(path):
             raise FileNotFoundError(f"expected output missing: {path}")
 
-    workload_checkpoint_dir = checkpoint_dir(archive_root, workload)
-    if not os.path.isdir(workload_checkpoint_dir):
-        raise FileNotFoundError(
-            f"expected checkpoint output directory missing: {workload_checkpoint_dir}")
-
-    checkpoint_count = count_checkpoints(archive_root, workload)
-    if checkpoint_count == 0:
-        raise FileNotFoundError(
-            f"no compressed checkpoint artifacts found under: {workload_checkpoint_dir}")
-
-    expected_points = cluster_weight(os.path.join(archive_root, "cluster"),
-                                     workload)
-    missing_points = []
-    for point in sorted(expected_points):
-        point_dir = os.path.join(workload_checkpoint_dir, point)
-        if not checkpoint_point_has_artifact(point_dir):
-            missing_points.append(point)
-
+    missing_points = missing_checkpoints(archive_root, workload)
     if missing_points:
         raise FileNotFoundError(
             "missing compressed checkpoint artifacts for expected simpoints: "
@@ -147,16 +143,32 @@ def run_checkpoint_step(*,
                         interval: int,
                         copies: int = 1,
                         qemu_memory: str | None = None,
+                        missing_points: list[str] | None = None,
                         cpu_bind: str = "0",
                         mem_bind: str = "0") -> int:
-    os.makedirs(checkpoint_dir(archive_root, workload), exist_ok=True)
+    batch_path(archive_root, checkpoint_stage_name(), workload).mkdir(parents=True, exist_ok=True)
     log_dir = checkpoint_log_dir(archive_root, workload)
     os.makedirs(log_dir, exist_ok=True)
+    # QEMU reads the two tables in lockstep. Stage the ID join without
+    # overwriting the full cluster tables during partial resume.
+    points = cluster_weight(Path(archive_root) / "cluster", workload)
+    selected = points if missing_points is None else missing_points
+    aligned = Path(log_dir) / "cluster" / workload
+    aligned.mkdir(parents=True, exist_ok=True)
+    with (
+        (aligned / "simpoints0").open("w") as simpoints,
+        (aligned / "weights0").open("w") as weights,
+    ):
+        for cid, point in enumerate(selected):
+            print(point, cid, file=simpoints)
+            print(points[point], cid, file=weights)
+
     if copies > 1:
         qemu_paths = load_qemu_paths()
         command = build_qemu_checkpoint_command(
             qemu_bin=qemu_paths.qemu,
             workload_bin=workload_bin,
+            simpoint_path=str(aligned.parent),
             archive_root=archive_root,
             workload=workload,
             interval=interval,
@@ -168,6 +180,7 @@ def run_checkpoint_step(*,
         command = build_checkpoint_command(
             nemu_bin=nemu_paths.nemu,
             workload_bin=workload_bin,
+            simpoint_path=str(aligned.parent),
             archive_root=archive_root,
             workload=workload,
             interval=interval,
