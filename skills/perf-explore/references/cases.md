@@ -2,6 +2,18 @@
 
 These cases summarize archived experiments reviewed without rerunning microarchitecture simulations. The original papers and extracted text in `/nfs/home/share/perf-explore/papers/` were verified by SHA-256. Reports and evidence snapshots in `/nfs/home/share/perf-explore/references/` retain their original contents. Treat historical paths inside those documents as provenance only.
 
+Check [host and mount visibility](cli.md#ledger-access) before interpreting a missing path. Keep the original host and path in `provenance.source` or `evidence.source` alongside a verified `archive_path`. For example, the original `/nfs/home/wujiabin/.tmp/prefetch-context/prefetch_discovery_playbook.md` is archived at `/nfs/home/share/perf-explore/references/prefetch_discovery_playbook.md`.
+
+The December archive root is `/nfs/home/share/perf-explore/references/board-20261228/`. Its `sources.tsv` maps each archived file to the original host, absolute path and SHA-256. For the node030 rows below, the source is `/nfs/home/wujiabin/.tmp/<directory>/final_report.md`.
+
+| Report relative to the archive root | Evidence boundary |
+|---|---|
+| `open27/perf-explore-e2e-trial/final_report.md` | Original `/nfs/home/wujiabin/work/reports/perf-explore-e2e-trial/final_report.md`. Keep the four-point IP-CaT activation trial separate from `ipcat_exploration_report.md` in the same archive directory. |
+| `node030/codex-perf-explore-3papers-20261224/final_report.md` | Alecto, CLIP and iTP used six diagnostic points. Check actual application on the native path before attributing a change. |
+| `node030/codex-nonprefetch-explore-20261225/final_report.md` | Constable reversed from +0.9470% on 14 points to -13.0108% on four held-out points. Freeze the holdout before tuning. |
+| `node030/codex-nonprefetch-03cov-20261225/final_report.md` | Separate the full Constable and EntropyIndex runs from the screening results. Check concentration and losses even with a positive total. |
+| `node030/codex-prefetch-rtl-agent-20261225/final_report.md` | Separate RTL Prefetch CI runs with unmatched seeds from local same-seed tests and report the limits of attribution. |
+
 Search structured summaries with `skills/perf-explore/scripts/cli.py query "Clean-First"` from the repository root. Follow `artifact_path` and `log_path` in the ledger to inspect the original implementations and simulation logs. Each result applies only to its historical scope. It provides no fresh acceptance evidence or authorization to enable a feature in RTL.
 
 | Sources reviewed | Evidence and reasoning | How to apply the lesson |

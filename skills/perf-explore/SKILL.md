@@ -9,11 +9,13 @@ description: Evaluate whether a paper's microarchitectural mechanism improves ne
 
 Use the [IP-CaT example report](references/report-example.md) as a guide to structure, readable prose, charts and English counter names. The numbers apply only to that case. Use your own measurements and actual artifact paths.
 
-**Use the full `0.3cov` score as the standard performance metric for exploration evaluations and final reports.** Prefer running `0.3cov` through the target repository's standard CI workflow and recording the run ID or URL and raw CI artifacts in the report and each iteration's `evidence.ci_run`. During local exploration or when CI is unavailable or restricted by cluster node rules, running the complete `0.3cov` checkpoint list on compliant nodes with the repository's standard runner and official scorer is accepted for exploration evaluation; clearly label the run as non-CI and set `evidence.ci_run` to `null`. Small point subsets are for debugging, `OFF == CLEAN` equivalence and activation checks only—do not use subset scores as the final evaluation score. Full `1.0cov` verification still requires the target repository's standard CI workflow.
+Evaluate and rank candidates on **full `0.3cov` (145 checkpoints, official weights and scorer)**. Prefer target CI. If the branch is unpublished or CI cannot exclude node033 and node035, use the target runner and scorer on compliant nodes, label the result non-CI and record `evidence.ci_run: null`. Reserve subsets for debugging, `OFF == CLEAN` and activation. `1.0cov` requires target CI.
 
-Check that the node can see `/nfs/home/share/perf-explore`. Even reads need write access to the database directory for the SQLite directory lock. With read-only access, query a consistent snapshot under `~/.tmp` using both ledger overrides.
+Before the first query and on resume, verify host, worktree and ledger visibility. `open27` has lacked the shared mount. See [read permissions and snapshots](references/cli.md#ledger-access). Only writers need the directory lock. Resume by ID with `show`. Use short keywords for discovery.
 
-Use [perf-analysis](../perf-analysis/) to diagnose performance. Follow the [exploration workflow](references/workflow.md) to search prior work, identify the remaining bottleneck, isolate the paper's key mechanism, design falsifiable experiments and refine the design based on the root cause.
+Follow the [workflow](references/workflow.md) and [GEM5 and RTL checks](references/workflow.md#platform-checks) before interpreting counters. The [perf-analysis notes](../perf-analysis/) focus on RTL. Use GEM5 native dumps for GEM5.
+
+For a final report, follow [the reporting rules](references/workflow.md#final-report) for the single Excel-style SPEC06 table (`xpf plot-spec`), rendered Mermaid diagrams, evidence labels, Top-1 and Top-3 exclusions and verified CI, branch, PR and commit history.
 
 Record each stage immediately with [`skills/perf-explore/scripts/cli.py`](scripts/cli.py). From outside the repository, invoke the script by absolute path. See the [CLI reference](references/cli.md) for commands and fields and the [case studies](references/cases.md) for archived sources and limits on the evidence.
 

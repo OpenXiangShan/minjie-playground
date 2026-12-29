@@ -1,10 +1,9 @@
-"""Shared exploration ledger. One short-lived SQLite connection per directory lock.
+"""Shared ledger with serialized writers and transactional SQLite readers.
 
-The shared default is NFS: never use WAL there. Atomic mkdir also serializes
-readers, avoiding reliance on cross-client SQLite byte-range locks. A crashed
-owner leaves a visible lock; recovery is explicit, never based on lock age.
+Use DELETE journaling on shared storage. Live reads require coherent SQLite
+byte-range locking across hosts. Use a quiescent snapshot if unavailable.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import json
 import os
@@ -99,6 +98,28 @@ class Store:
 
     @contextmanager
     def connect(self, readonly=False):
+        if readonly:
+            if not self.path.is_file():
+                raise ValueError(f'Ledger not found: {self.path}. Check host, mount and --db before init.')
+            try:
+                with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True,
+                                             timeout=self.timeout)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    conn.execute('PRAGMA query_only=ON')
+                    conn.execute('PRAGMA temp_store=MEMORY')
+                    # Pin one snapshot across all tables in a query or dashboard poll.
+                    conn.execute('BEGIN')
+                    if conn.execute('PRAGMA journal_mode').fetchone()[0] != 'delete':
+                        raise ValueError('Expected a DELETE journal ledger. Use a consistent snapshot under ~/.tmp.')
+                    version = conn.execute('PRAGMA user_version').fetchone()[0]
+                    if version != 2:
+                        raise ValueError(f'Unsupported database schema: {version}')
+                    yield conn
+            except sqlite3.OperationalError as exc:
+                raise ValueError(f'Cannot read {self.path}: {exc}. Check mount and SQLite locks, '
+                                 'or use a consistent snapshot under ~/.tmp.') from exc
+            return
+
         shared_dir(self.home)
         shared_dir(self.path.parent)
         deadline = time.monotonic() + self.timeout
@@ -116,29 +137,22 @@ class Store:
             owner = self.lock / 'owner.json'
             owner.write_text(encode(dict(host=socket.gethostname(), pid=os.getpid(), since=now())))
             owner.chmod(0o660)
-            conn = sqlite3.connect(self.path.as_uri() + '?mode=ro' if readonly else str(self.path),
-                                   uri=readonly, timeout=self.timeout)
+            conn = sqlite3.connect(self.path, timeout=self.timeout)
             conn.row_factory = sqlite3.Row
             conn.execute('PRAGMA foreign_keys=ON')
             conn.execute('PRAGMA temp_store=MEMORY')
-            if readonly:
-                conn.execute('PRAGMA query_only=ON')
-                if conn.execute('PRAGMA journal_mode').fetchone()[0] != 'delete':
-                    raise ValueError('Expected DELETE journal. Run the init subcommand.')
-            else:
-                conn.execute('PRAGMA journal_mode=DELETE')
+            conn.execute('PRAGMA journal_mode=DELETE')
             conn.execute('PRAGMA synchronous=FULL')
             version = conn.execute('PRAGMA user_version').fetchone()[0]
-            if version == 0 and not readonly:
+            if version == 0:
                 if conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]:
                     raise ValueError('Refusing to initialize an unrelated database')
                 conn.executescript(SCHEMA)
             elif version != 2:
                 raise ValueError(f'Unsupported database schema: {version}')
-            if not readonly:
-                for table in ('papers', 'runs', 'iterations'):
-                    conn.execute(f'CREATE INDEX IF NOT EXISTS {table}_updated ON {table}(updated_at)')
-                self.path.chmod(0o660)
+            for table in ('papers', 'runs', 'iterations'):
+                conn.execute(f'CREATE INDEX IF NOT EXISTS {table}_updated ON {table}(updated_at)')
+            self.path.chmod(0o660)
             with conn:
                 yield conn
         finally:
@@ -162,7 +176,7 @@ class Store:
                 encode(json.loads(values[key]))
         for key in ('local_path', 'worktree', 'artifact_path', 'log_path'):
             if values.get(key):
-                values[key] = str(Path(values[key]).expanduser().absolute() if key == 'source_path' else Path(values[key]).expanduser().resolve())
+                values[key] = str(Path(values[key]).expanduser().resolve())
         if values.get('status') and values['status'] not in STATUSES:
             raise ValueError(f'Invalid status: {values["status"]}')
         columns = {r['name'] for r in conn.execute(f'PRAGMA table_info({table})')}
