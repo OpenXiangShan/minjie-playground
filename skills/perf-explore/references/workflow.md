@@ -2,26 +2,34 @@
 
 **The final report must be written in Chinese.** Use the [four-part format](#final-report).
 
-**`0.3cov` and `1.0cov` evaluations must be run through CI.** Use the target repository's standard CI workflow for every baseline and candidate supporting a formal comparison. Record each CI run ID or URL and links or absolute paths to its raw artifacts in both the report and the corresponding iteration's `evidence.ci_run`. Local runs on representative subsets are useful for screening. Even a local replay of the entire checkpoint list cannot establish a formal CI result.
+Evaluate the net performance of a mechanism on the current XiangShan baseline. Respect the user's goals, budget and authorization. Historical gains apply only to their original settings.
 
-Find a reproducible net performance gain that can be implemented on the current XiangShan, GEM5 or RTL baseline. Propose explanations, seek counterexamples and design experiments whose results can change the next decision. Respect the user's goals, budget and authorization. Apply this workflow to prefetching, replacement, branch prediction, the front end, the load/store unit, memory dependence prediction, scheduling and back-end execution. Case-specific parameters and historical gains apply only to their original settings.
+## Completion Gate
+
+**Do not end the exploration, deliver a final conclusion or mark the run `completed` until at least one full `0.3cov` performance evaluation is verified.** Compare the candidate against an unmodified CLEAN baseline. Both arms must pass integrity and DiffTest checks on the same 145/145 SPEC06 checkpoints. Use the official weights and scorer for evaluation and ranking. A valid positive or negative result counts. An incomplete batch has no suite score.
+
+Literature review, static analysis, offline shadow replay and small subsets cannot satisfy the gate. Use subsets only for debugging, `OFF == CLEAN` and activation. If a candidate falls short or hits a stop criterion, fix it or switch to the next mechanism and continue until the gate is met.
+
+The **only early exit** is `blocked` when essential infrastructure, permissions or the environment are unavailable and no workaround exists. Record the exact failure evidence and the condition for resuming. Never mark an incomplete run `completed`.
+
+Prefer target CI and record each arm's run ID or URL and raw artifacts in the report and `evidence.ci_run`. If the branch is unpublished or CI cannot exclude node033 and node035 from builds and workers, use the official runner and scorer on admitted nodes. Label this non-CI `0.3cov`, set `evidence.ci_run` to `null` and record the reason and CI rerun steps. `1.0cov` requires target CI.
 
 ## Check prior work before framing the question
 
 In a generated task, use the Bash function `ledger` defined above. Otherwise, replace `ledger` in the examples with `skills/perf-explore/scripts/cli.py` from the repository root or its absolute path from another directory. Set `run` to your run ID and replace `/absolute/path` with the directory containing your JSON files.
 
 1. Inspect `git status --short --branch`, `git worktree list --porcelain`, current tasks and active controllers. Protect uncommitted work. If isolation is needed, create a worktree on a conventionally named branch. Keep temporary files under `~/.tmp`. Never simulate on node033 or node035. Use the target repository's resource admission tools for remote execution.
-2. Run `ledger query "target module, bottleneck or mechanism"`. Search separately for relevant papers, similar negative results, representative workloads and the current baseline revision. Use `ledger show runs <id>` and `ledger show iterations <id>` to locate originals via `artifact_path`, `log_path` and absolute paths in the evidence. Read the evidence and its applicability conditions first. Treat results from older baselines or different configurations as leads only. The shared home defaults to `/nfs/home/share/perf-explore`. When working from a generated task, use the database bound to that task. The ledger stores structured summaries and leaves raw simulation logs and CSV files in place.
-3. If the task specifies a run ID, use `ledger show runs <run>` and keep updating that run. Otherwise, register it immediately with `ledger start --id <run> --title "Research question" --goal "Objective and budget" --worktree <absolute-path>`. Save the returned ID and task file path. Keep the objective, known constraints and open questions in that task file to avoid duplicate plans.
+2. Check [host, worktree and ledger visibility](cli.md#ledger-access). Resume by ID with `ledger show runs <id>` and, if linked, `ledger show papers <id>`. Use short queries like `ledger query FDIP` for discovery. Verify revisions, `artifact_path` and `log_path` before reusing evidence.
+3. For new work, register the goal, budget and worktree with `ledger start`. Link a known paper with `--paper-id` or diagnose the bottleneck first and link the paper later with `ledger update run`. Keep the returned run ID and task file.
 
 ## Identify the bottleneck and estimate the headroom
 
-Before choosing a paper, identify the operation that costs cycles on the critical path and the workloads it affects. Hold the source revision, binary, configuration, reference model (REF), checkpoint and profile, seed, warmup, region of interest (ROI), completion criteria, sample points and weights constant. Build a representative baseline profile.
+Before committing to a mechanism, identify the operation that costs cycles on the critical path and the workloads it affects. Hold the source revision, binary, configuration, reference model (REF), checkpoint and profile, seed, warmup, region of interest (ROI), completion criteria, sample points and weights constant. Build a representative baseline profile.
 
 - Locate the main remaining stalls using weighted cycles per instruction (CPI), retirement stalls from TEA and dispatch pressure from DIP. Inspect key workloads, checkpoints with gains and regressions, and hot program counters (PCs). Check counter definitions, normalization denominators, warmup carry-in and overlap. Take the union of overlapping TEA bits without double counting. Correlation alone cannot establish how many cycles are recoverable.
 - Trace the implementation from inputs through training, lookup, decision and application to feedback or recovery. Identify what the baseline already does and what is missing. Frequent events may be off the critical path.
-- If the available headroom is unclear, start with a minimal read-only probe, a targeted counterexample or a conditional oracle. State which constraint the oracle removes, which timing constraints remain and whether it uses information unavailable to real hardware. If the bound is small, narrow the scope, change direction or stop. If the bound is large but the candidate is weak, check coverage, timing and cost. A conditional model cannot establish a mathematical upper bound for every implementation.
-- For each iteration, choose a few points that can change the decision. Include the largest positive and negative contributions and a point that stresses the mechanism. After the candidate passes, expand to the predefined set. Reserve a holdout that never informs tuning. Report selected winners only within their measured scope.
+- If the available headroom is unclear, start with a minimal read-only probe, a targeted counterexample or a conditional oracle. State which constraint the oracle removes, which timing constraints remain and whether it uses information unavailable to real hardware. If the bound is small, narrow the scope or change direction. If the bound is large but the candidate is weak, check coverage, timing and cost. A conditional model cannot establish a mathematical upper bound for every implementation.
+- Freeze a holdout before tuning. Reserve enough budget for the [Completion Gate](#completion-gate).
 
 Record the profile, headroom estimate and critical-path hypothesis in the current run.
 
@@ -68,6 +76,13 @@ ledger iterate --id "$iteration" --run "$run" --variant "$variant" \
 
 Use the target project's build, unit test, simulation, CI and diagnostic commands. Retain command records and raw evidence. The ledger preserves shared history. The target project controls execution and acceptance. Verify correctness, equivalence with the feature off and the neutrality of instrumentation before ranking candidates. Reuse existing runs and successful points to avoid duplicate jobs.
 
+## Platform checks
+
+Run CLEAN, OFF (patch disabled) and ON (same patch enabled) with matching inputs, seed, REF and measurement window. Require successful termination, complete statistics and DiffTest enabled with zero mismatches at every point. Require identical cycles, instructions and common simulated counters for CLEAN and OFF. Confirm actual ON actions on a stress point and none in OFF.
+
+- **GEM5.** Check `m5out/config.ini`, NEMU REF and the final exit reason. For a two-phase KMHv3 run, require `a thread reached the max instruction count` and two complete `m5out/stats.txt` dumps. Check `system.cpu.committedInsts` in both. Use the second dump for ROI metrics and account for warmup state separately.
+- **RTL.** Use the target RTL runner, REF, completion criteria and ROI. For two-phase `simulator_err.txt` counters, verify the reset boundary before using the second occurrence. Follow the [RTL IPC guide](../../perf-analysis/workflow-ipc-compare-en.md) and check wiring, recovery and coherence.
+
 ## Diagnose disappointing results in order
 
 ### A. Is the implementation correct and active?
@@ -98,15 +113,15 @@ If misses, replays or violations fall without a speedup, check whether more expe
 | Simple filters cannot distinguish patterns and a real bottleneck remains | Classify residual patterns and replay minimal cases, then design finite-state mechanisms and screen them online | Reject candidates whose offline accuracy fails to yield cycle savings |
 | The idea holds but data timing, age representation or cost is a poor fit | Use an earlier legal data source or rewrite with native structures while retaining the key action | Stop if realistic port or latency limits erase the gain |
 | A mechanism helps alone but hurts in combination | Hold other factors fixed, run four-way, orthogonal or leave-one-out ablations, and inspect routing and shared resources | Remove complexity that adds no stable marginal gain |
-| Headroom is small, guardrails repeatedly fail, the hypothesis is falsified or the budget is exhausted | Mark the result `rejected` or `blocked` and record reusable lessons | Distinguish an ineffective mechanism from insufficient evidence |
+| Headroom is small, guardrails repeatedly fail or the hypothesis is falsified | Mark the candidate `rejected` and record the cause | Move to the next mechanism if the gate is unmet |
 
-Avoid random parameter changes without a diagnosed cause. Use a first regression to guide diagnosis. Continue only with new evidence and remaining budget. When two factors change together, report their joint effect and separate them in the next ablation. Do not assign unsupported shares of the gain to individual factors.
+Avoid random parameter changes without a diagnosed cause. Use a first regression to guide diagnosis. Respect the authorized budget. Request more resources if needed and keep the run open. When two factors change together, report their joint effect and separate them in the next ablation. Do not assign unsupported shares of the gain to individual factors.
 
 ## Record progress and validate the result
 
 Update the ledger at registration, during execution, after each iteration, when identifying a root cause or choosing the next step, and at the final decision or stop. While a batch runs, record the number of completed points, current scope, log paths and blockers. Never present a partial sample as a full result. Read back each update with `ledger show`. Check the latest history and reuse successful points before the next iteration.
 
-Use `running` for work in progress, `completed` for a finished experiment, `promising` for a candidate worth pursuing, `rejected` for a deliberate stop and `blocked` for work that cannot proceed. A completed experiment still needs a separate adoption decision.
+Keep the run `running` while evaluating candidates. Use `promising` or `rejected` for individual iterations. Apply the [Completion Gate](#completion-gate) to `completed` and `blocked`. Adoption is a separate decision.
 
 ```bash
 ledger update iteration "$iteration" --data @/absolute/path/result.json
@@ -121,7 +136,7 @@ Use the following result structure as a guide. Express ratios as decimal fractio
   "lessons": "Applicable conditions, pitfalls, next experiment and stopping criteria",
   "metrics": {
     "gain": 0.012, "worst_gain": -0.008,
-    "scope": "subset:predefined sample points", "unit": "ratio",
+    "scope": "0.3cov", "unit": "ratio",
     "workload_gains": {"representative gain": 0.03, "representative regression": -0.008},
     "identity": {"baseline": "revision/receipt", "candidate": "revision/receipt", "seed": 1, "window": "actual ROI"},
     "cost": {"state_bits": 0, "physical_ppa": null}
@@ -131,7 +146,7 @@ Use the following result structure as a guide. Express ratios as decimal fractio
 }
 ```
 
-Expand to the full predefined scope and independently recompute the results. Retain guardrail checks, all negative results and the holdout. Never extrapolate from a subset. Choose the RTL window and sample count independently of the GEM5 settings. For RTL, first verify the actual interfaces, coherence, recovery and cost. Align with the official baseline as required by the target repository and submit original CI artifacts. Without the required acceptance artifacts, leave the result unverified. Do not automatically make a candidate the default.
+Independently recompute the official scores. Report wins, losses and ties by program and checkpoint, the worst regressions and the share of gains from leading programs. Recompute without the Top-1 and Top-3 positive contributors separately, naming exclusions, remaining counts and weights. Keep the same aggregation rule and label these as sensitivity checks. Investigate reversals before adoption.
 
 ## Final report
 
@@ -139,9 +154,7 @@ Expand to the full predefined scope and independently recompute the results. Ret
 
 Write one standalone Markdown document about the paper and the microarchitecture experiments. Keep PR reviews, tool trials and workflow feedback out of it. Default to `runs/<id>/report.md` and record the absolute report path in the run's `artifact_path`.
 
-Open with a brief blockquote summarizing the decision, key results and evidence limits. Separate the four parts below with horizontal rules. Use bold lead-ins and compact tables for quick reading. Prefer Mermaid diagrams and charts to long explanations.
-
-See the [Chinese IP-CaT report](report-example.md) for an example of the four-part structure, concise prose, Mermaid charts and original English counter names. Its results are specific to that experiment. Use the current run's measurements and replace the placeholder paths with actual artifact paths.
+Open with a brief decision, results and evidence limits. Separate the four parts with horizontal rules. Use the four Chinese evidence tags in the [IP-CaT example](report-example.md) for measurements, source inspection, estimates pending validation and inferences pending validation. Mark unknowns explicitly. Render and inspect Mermaid diagrams before delivery.
 
 Keep per-input and per-checkpoint tables, verbose audit logs, SHA-256 hashes, host lists and long reproduction scripts in the evidence directory or ledger. End with a brief index of artifacts, CI status and reproduction instructions.
 
@@ -151,18 +164,20 @@ Describe the microarchitectural problem, the key insight and how the design work
 
 ### Part 2: Experimental results comparison, area estimate, and timing/implementation risks
 
-- Base formal performance conclusions only on CI runs of `0.3cov` or `1.0cov`. Cite the CI run IDs or URLs, raw logs, configuration, checkpoint list, weights, statistics and score artifacts. If CI is unavailable, label the results as subset or non-CI screening, set `evidence.ci_run` to `null`, explain the blocker and give the steps to rerun through CI. Leave the formal conclusion pending.
-- Use one row per benchmark for baseline and variant scores, weighted IPC or CPI and deltas. For example, group all 29 SPEC CPU2006 benchmarks by INT and FP, with group and overall summary rows. Highlight gains and regressions in a chart. Include the weighted or geometric aggregate, its formula, completion counts, controls and any missing points. State revisions, settings, seed, warmup, ROI, weights and correctness checks.
+- Report both `0.3cov` scores, formula, weights, controls, completion counts, correctness and sensitivity checks. Distinguish score/GHz from IPC.
+- Use **one Excel-style SPEC06 table** for all 29 programs in official order (12 INT, 17 FP, group and total summaries). Never split INT and FP into separate charts. Generate the baseline, candidate and delta columns from unrounded data with `xpf plot-spec`. Keep one `SPEC06_EXCEL_TABLE_START` / `SPEC06_EXCEL_TABLE_END` pair and link the PNG, XLSX and Lake HTML alongside it.
 - Estimate state bits, table entries, SRAM/CAM storage, added logic and wiring. Assess timing and critical paths, port contention, power, coherence and recovery. Separate source counts and measurements from estimates and unverified risks.
 
 ### Part 3: Detailed mechanism breakdown
 
 Give each implemented mechanism its own subsection. Explain its trigger, data and control flow, code location and switch. Explicitly label every adaptation, filter or guard absent from the paper with the Chinese equivalent of **[Not in paper]** and explain why it was added.
 
-For each mechanism, include a Mermaid or ASCII diagram and measured ablation or incremental performance data against the baseline and immediate parent. Show gains and losses, relate them to counters, and distinguish evidence from hypotheses. If only a joint effect is measured, report that limitation and obtain the missing ablation before attributing individual effects.
+For each mechanism, include a Mermaid diagram and measured ablations against the baseline and immediate parent. Trace a win and a loss from activation through counters and stalls to cycles. Identify missing cases or ablations and attribute only effects the measurements isolate.
 
 ### Part 4: Future directions
 
 Tie each proposed experiment to a measured cause, unresolved bottleneck or limitation. Specify prerequisites, expected signals and the criteria for continuing or stopping.
 
-Update the run status, conclusion, lessons and final artifact path. Verify that `ledger query "key failure or successful mechanism"` finds the result. Maintain a single conclusion in the report and its ledger record.
+Include an engineering provenance table with one row per arm. Record repository, branch, measured commit, patch, configuration, PR, CI run, commands and raw artifacts. Verify remote refs, PR scope, CI inputs, status and scores. Never invent branches, commits, PRs, links, pushes or CI results. Mark local, non-CI and unverified items explicitly.
+
+Update the run status, conclusion, lessons and final artifact path. Verify with `ledger show runs "$run"` and a short mechanism query. Maintain a single conclusion in the report and its ledger record.

@@ -152,10 +152,23 @@ def main(argv=None):
                 with store.connect() as conn:
                     destination, digest = copy_paper(source, store.home)
                     values['local_path'] = str(destination)
-                    values.setdefault('id', 'paper-' + digest[:24])
+                    if 'id' not in values:
+                        known = conn.execute('SELECT id FROM papers WHERE local_path=?', (values['local_path'],)).fetchone()
+                        values['id'] = known[0] if known else 'paper-' + digest[:24]
                     old = conn.execute('SELECT metadata_json FROM papers WHERE id=?', (values['id'],)).fetchone()
-                    values['metadata_json'] = {**(json.loads(old[0]) if old else {}), **values.get('metadata_json', {}),
-                                               'sha256': digest, 'source_path': str(source)}
+                    metadata = json.loads(old[0]) if old else {}
+                    extra = values.get('metadata_json', {})
+                    if isinstance(extra, str):
+                        extra = json.loads(extra)
+                    if not isinstance(metadata, dict) or not isinstance(extra, dict):
+                        raise ValueError('Expected a metadata object')
+                    paths = {str(source)}
+                    if metadata.get('sha256', digest) == digest:
+                        paths.update(metadata.get('source_paths', []))
+                        if metadata.get('source_path'):
+                            paths.add(metadata['source_path'])
+                    values['metadata_json'] = {**metadata, **extra, 'sha256': digest,
+                                               'source_path': str(source), 'source_paths': sorted(paths)}
                     result = store.put('papers', values, conn=conn)
             else:
                 result = store.put('papers', values)
@@ -177,12 +190,17 @@ def main(argv=None):
             prompt = entry.parents[1] / 'references' / 'workflow.md'
             command = shlex.join([str(entry), '--home', str(store.home), '--db', str(store.path)])
             context = {k: result[k] for k in ('id', 'paper_id', 'parent_id', 'goal', 'bottleneck', 'hypothesis', 'worktree', 'artifact_path')}
+            paper_command = f"ledger show papers {shlex.quote(result['paper_id'])}\n" if result['paper_id'] else ''
             content = (f'# {args.title}\n\nContinue updating the registered run `{rid}`. Do not call `start` again.\n\n'
+                       'Do not finish or mark this run `completed` until at least one full `0.3cov` result '
+                       'passes the [Completion Gate](#completion-gate).\n\n'
                        f'The ledger is stored at `{store.path}`.\n\n## Task context\n\n```json\n{encode(context)}\n```\n\n'
-                       'Run this Bash block from any directory to use `ledger` with the registered home and database.\n\n```bash\n'
+                       'Verify the host, ledger mount and worktree before resuming by ID.\n\n```bash\n'
                        f'ledger() {{ {command} "$@"; }}\n'
-                       f'ledger show runs {shlex.quote(rid)}\nledger query {shlex.quote(args.bottleneck or args.title)}\n```\n\n')
-            content += prompt.read_text()
+                       f'ledger show runs {shlex.quote(rid)}\n{paper_command}```\n\n')
+            # The saved task lives outside the skill. Keep local reference links usable.
+            content += re.sub(r'\]\(([\w./-]+\.md)(?=[#)])',
+                              lambda m: f']({(prompt.parent / m[1]).resolve().as_uri()}', prompt.read_text())
             if not task.exists():
                 task.write_text(content)
                 task.chmod(0o660)
@@ -201,17 +219,20 @@ def main(argv=None):
             table = dict(paper='papers', run='runs', iteration='iterations')[args.kind]
             record = store.show(table, args.id)
             values = payload(args.data)
-            unknown = values.keys() - record.keys()
-            if unknown:
-                raise ValueError(f'Unknown fields for {table}: {sorted(unknown)}\n{UPDATE_FIELDS}')
-            if 'id' in values and values['id'] != args.id:
-                raise ValueError('Cannot change record id')
+            writable = record.keys() - {'id', 'run_id', 'created_at', 'updated_at'}
+            invalid = values.keys() - writable
+            if invalid:
+                fields = ', '.join(sorted(key.removesuffix('_json') for key in writable))
+                raise ValueError(f'Invalid update fields for {table}: {sorted(invalid)}. Writable fields: {fields}')
             values['id'] = args.id
             result = store.put(table, values)
         elif args.command == 'list':
             result = store.list(args.table, args.limit, args.offset, args.run, args.status, args.subsystem)
         elif args.command == 'query':
             result = store.search(args.query, args.limit, args.offset)
+            if not args.offset and not any(result.values()) and (len(args.query.split()) > 1 or len(args.query) >= 12):
+                hint = 'No exact substring match. Try separate short keywords. Resume with show runs <id> or show papers <id>.'
+                print(encode(dict(hint=hint)), file=sys.stderr)
         elif args.command == 'show':
             result = store.show(args.table, args.id)
         print(encode(result))

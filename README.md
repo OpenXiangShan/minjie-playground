@@ -18,9 +18,11 @@ Use [perf-analysis](skills/perf-analysis/) to diagnose bottlenecks and [perf-exp
 
 Run [`skills/perf-explore/scripts/cli.py`](skills/perf-explore/scripts/cli.py) from the repository root or use its absolute path from any other directory. The CLI requires Python 3.11+ and uses only the standard library.
 
+Before querying, [verify host, ledger mount and worktree visibility](skills/perf-explore/references/cli.md#ledger-access).
+
 ```bash
 skills/perf-explore/scripts/cli.py --help
-skills/perf-explore/scripts/cli.py query "cache bottleneck"
+skills/perf-explore/scripts/cli.py query cache
 skills/perf-explore/scripts/cli.py --home "$HOME/.tmp/perf-explore-isolated" \
   --db "$HOME/.tmp/perf-explore-isolated/exploration.sqlite3" init
 ```

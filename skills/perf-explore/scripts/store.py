@@ -1,10 +1,5 @@
-"""Shared exploration ledger. One short-lived SQLite connection per directory lock.
-
-The shared default is NFS: never use WAL there. Atomic mkdir also serializes
-readers, avoiding reliance on cross-client SQLite byte-range locks. A crashed
-owner leaves a visible lock; recovery is explicit, never based on lock age.
-"""
-from contextlib import contextmanager
+"""Serialize writers with mkdir. Readers rely on coherent SQLite locks across hosts."""
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -98,7 +93,7 @@ class Store:
         self.timeout = timeout
 
     @contextmanager
-    def connect(self, readonly=False):
+    def _writer_lock(self):
         shared_dir(self.home)
         shared_dir(self.path.parent)
         deadline = time.monotonic() + self.timeout
@@ -111,23 +106,33 @@ class Store:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f'Database lock held: {self.lock}; inspect owner.json; no automatic lock stealing')
                 time.sleep(0.05)
-        conn = None
         try:
             owner = self.lock / 'owner.json'
             owner.write_text(encode(dict(host=socket.gethostname(), pid=os.getpid(), since=now())))
             owner.chmod(0o660)
-            conn = sqlite3.connect(self.path.as_uri() + '?mode=ro' if readonly else str(self.path),
-                                   uri=readonly, timeout=self.timeout)
+            yield
+        finally:
+            owner.unlink(missing_ok=True)
+            self.lock.rmdir()
+
+    @contextmanager
+    def connect(self, readonly=False):
+        if readonly and not self.path.is_file():
+            raise ValueError(f'Ledger not found: {self.path}. Check the host, mount and --db.')
+        lock = nullcontext() if readonly else self._writer_lock()
+        db = self.path.as_uri() + '?mode=ro' if readonly else self.path
+        with lock, closing(sqlite3.connect(db, uri=readonly, timeout=self.timeout)) as conn:
             conn.row_factory = sqlite3.Row
             conn.execute('PRAGMA foreign_keys=ON')
             conn.execute('PRAGMA temp_store=MEMORY')
             if readonly:
                 conn.execute('PRAGMA query_only=ON')
                 if conn.execute('PRAGMA journal_mode').fetchone()[0] != 'delete':
-                    raise ValueError('Expected DELETE journal. Run the init subcommand.')
+                    raise ValueError('Expected DELETE journal. Use a consistent snapshot under ~/.tmp.')
+                conn.execute('BEGIN')  # Read all tables from the same snapshot.
             else:
                 conn.execute('PRAGMA journal_mode=DELETE')
-            conn.execute('PRAGMA synchronous=FULL')
+                conn.execute('PRAGMA synchronous=FULL')
             version = conn.execute('PRAGMA user_version').fetchone()[0]
             if version == 0 and not readonly:
                 if conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]:
@@ -141,11 +146,6 @@ class Store:
                 self.path.chmod(0o660)
             with conn:
                 yield conn
-        finally:
-            if conn is not None:
-                conn.close()
-            (self.lock / 'owner.json').unlink(missing_ok=True)
-            self.lock.rmdir()
 
     def put(self, table, values, conn=None):
         if conn is None:
@@ -162,7 +162,7 @@ class Store:
                 encode(json.loads(values[key]))
         for key in ('local_path', 'worktree', 'artifact_path', 'log_path'):
             if values.get(key):
-                values[key] = str(Path(values[key]).expanduser().absolute() if key == 'source_path' else Path(values[key]).expanduser().resolve())
+                values[key] = str(Path(values[key]).expanduser().resolve())
         if values.get('status') and values['status'] not in STATUSES:
             raise ValueError(f'Invalid status: {values["status"]}')
         columns = {r['name'] for r in conn.execute(f'PRAGMA table_info({table})')}

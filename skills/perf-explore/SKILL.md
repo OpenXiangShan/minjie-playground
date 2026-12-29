@@ -9,11 +9,17 @@ description: Evaluate whether a paper's microarchitectural mechanism improves ne
 
 Use the [IP-CaT example report](references/report-example.md) as a guide to structure, readable prose, charts and English counter names. The numbers apply only to that case. Use your own measurements and actual artifact paths.
 
-**`0.3cov` and `1.0cov` evaluations must be run through CI.** Use the target repository's standard CI workflow. Record the run ID or URL and raw CI artifacts in the report and each iteration's `evidence.ci_run`. Local screening cannot support a formal coverage claim.
+## Completion Gate
 
-Check that the node can see `/nfs/home/share/perf-explore`. Even reads need write access to the database directory for the SQLite directory lock. With read-only access, query a consistent snapshot under `~/.tmp` using both ledger overrides.
+**Never end the exploration or mark it `completed` until at least one full `0.3cov` evaluation passes integrity and DiffTest checks against a clean baseline** (145/145 checkpoints per arm, official weights and scorer). Positive and negative results both count.
 
-Use [perf-analysis](../perf-analysis/) to diagnose performance. Follow the [exploration workflow](references/workflow.md) to search prior work, identify the remaining bottleneck, isolate the paper's key mechanism, design falsifiable experiments and refine the design based on the root cause.
+Literature review, static analysis, offline shadow replay and small samples cannot satisfy the gate. Use subsets only for debugging, `OFF == CLEAN` and activation. If a candidate fails or hits a stop criterion, fix it or try another mechanism until the gate is met. The only early exit is `blocked` for an infrastructure, permission or environment failure with no workaround. Record exact evidence and the condition for resuming.
+
+## Workflow
+
+Check [host, worktree and ledger access](references/cli.md#ledger-access) before querying. Only writers need the directory lock. Resume by ID with `show`.
+
+Follow the [evaluation and CI rules](references/workflow.md#completion-gate) and [platform checks](references/workflow.md#platform-checks). Use native GEM5 statistics or the [perf-analysis](../perf-analysis/) RTL guides as appropriate.
 
 Record each stage immediately with [`skills/perf-explore/scripts/cli.py`](scripts/cli.py). From outside the repository, invoke the script by absolute path. See the [CLI reference](references/cli.md) for commands and fields and the [case studies](references/cases.md) for archived sources and limits on the evidence.
 
