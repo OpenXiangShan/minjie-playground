@@ -643,10 +643,10 @@ def count_checkpoints(archive_root: str, workload: str) -> int:
     return _count_checkpoints(archive_root, workload)
 
 
-def generate_checkpoint_metadata(archive_root, workloads, times, ids):
+def generate_checkpoint_metadata(archive_root, workloads, times, ids, interval):
     from step_metadata import generate_checkpoint_metadata as _generate_metadata
 
-    _generate_metadata(archive_root, workloads, times, ids)
+    _generate_metadata(archive_root, workloads, times, ids, interval)
 
 
 def build_archive_layout(archive_root: str) -> dict[str, str]:
@@ -723,6 +723,11 @@ def file_digest(path: str | Path) -> str:
 def cluster_digest(archive_root: str, workload: str) -> str:
     directory = Path(cluster_dir(archive_root, workload))
     hashes = file_digest(directory / "simpoints0") + file_digest(directory / "weights0")
+    profiling = Path(profiling_dir(archive_root, workload))
+    hashes += file_digest(profiling / "simpoint_bbv.gz")
+    meta = profiling / "simpoint_bbv_meta.tsv"
+    if meta.is_file():
+        hashes += file_digest(meta)
     return hashlib.sha256(hashes.encode()).hexdigest()
 
 
@@ -760,7 +765,7 @@ def detect_auto_resume_state(archive_root: str, workload: str, copies: int = 1,
 
     present_points, missing_points = inspect_checkpoints(
         archive_root, workload, copies, qemu_memory)
-    if present_points:
+    if present_points and not missing_points:
         validate_stage_logs(checkpoint_log_dir(archive_root, workload), "checkpoint", copies)
     expected_points = present_points + missing_points
 
@@ -998,6 +1003,8 @@ def run_workload(*,
         "name": workload_name,
         "archive_id": os.path.basename(archive_root),
         "interval": interval,
+        "warmup": interval,
+        "sample": interval,
         "copies": copies,
         "qemu_memory": effective_qemu_memory or "",
         "max_k": max_k,
@@ -1028,7 +1035,8 @@ def run_workload(*,
         state = detect_auto_resume_state(archive_root, workload_name, copies, effective_qemu_memory)
         if state["skip"]:
             if generate_metadata:
-                generate_checkpoint_metadata(archive_root, [workload_name], [1, 1, 1], [0, 0, 0])
+                generate_checkpoint_metadata(
+                    archive_root, [workload_name], [1, 1, 1], [0, 0, 0], interval)
             workload_checkpoint_dir = checkpoint_dir(archive_root, workload_name)
             if progress is not None:
                 progress.mark_success()
@@ -1070,9 +1078,6 @@ def run_workload(*,
     with retry_dir as simpoint_root:
         if missing:
             write_missing_points(simpoint_root, archive_root, workload_name, missing)
-            for point in missing:
-                for artifact in checkpoint_files(checkpoint_root / point):
-                    artifact.unlink()
         if effective_resume_after is None:
             print_workload_log(
                 f"[Profiling] start workload={workload_name} interval={interval} cpu={cpu_bind} mem={mem_bind}",
@@ -1171,6 +1176,7 @@ def run_workload(*,
             workloads=[workload_name],
             times=[1, 1, 1],
             ids=[0, 0, 0],
+            interval=interval,
         )
         print_workload_log(f"[Metadata] done workload={workload_name}", progress)
 
@@ -1384,6 +1390,7 @@ def main() -> int:
         workloads=[entry["name"] for entry in entries],
         times=[1, 1, 1],
         ids=[0, 0, 0],
+        interval=args.interval,
     )
     print_workload_log("[Metadata] done workload=batch", progress)
 

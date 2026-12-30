@@ -145,7 +145,8 @@ def run_profiling_step(*,
             mem_bind=mem_bind,
         )
 
-    (Path(profiling_dir(archive_root, workload)) / "simpoint_bbv.gz").unlink(missing_ok=True)
+    for filename in ("simpoint_bbv.gz", "simpoint_bbv_meta.tsv"):
+        (Path(profiling_dir(archive_root, workload)) / filename).unlink(missing_ok=True)
     with open(out_log, "w", encoding="utf-8") as out, open(
             err_log, "w", encoding="utf-8") as err:
         proc = subprocess.Popen(command, stdout=out, stderr=err)
