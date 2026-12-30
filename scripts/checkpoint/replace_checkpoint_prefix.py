@@ -1,5 +1,7 @@
 import argparse
 import gzip
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 
 
 COPY_BUFFER_SIZE = 1024 * 1024
+MAX_RESTORE_SIZE = 1 << 20
 RESTORE_SIZE_OFFSET = 4
 RESTORE_SIZE_BYTES = 4
 CHECKPOINT_SUFFIXES = (".gz", ".zstd")
@@ -56,8 +59,8 @@ def read_restore_size(gcpt_bin: Path) -> int:
         byteorder="little",
         signed=False,
     )
-    if restore_size <= 0:
-        raise ValueError(f"gcpt.bin restore_size is zero: {gcpt_bin}")
+    if not 8 <= restore_size <= MAX_RESTORE_SIZE:
+        raise ValueError(f"invalid GCPT prefix length in {gcpt_bin}")
     return restore_size
 
 
@@ -104,6 +107,27 @@ def run_zstd(command: list[str]) -> None:
         raise RuntimeError(f"zstd command failed with exit code {exc.returncode}") from exc
 
 
+def check_host_gcpt(checkpoint_file: Path, gcpt_bin: Path) -> None:
+    # Older virtual exports can name the guest GCPT in the top-level manifest.
+    workload = checkpoint_file.parent.parent
+    archive = workload.parent.parent
+    manifest = archive / "manifest" / f"{workload.name}.json"
+    if not manifest.is_file():
+        return
+    image = json.loads(manifest.read_text())
+    if "virt_manifest" in image:
+        package = json.loads((archive / image["virt_manifest"]).read_text())
+        host = package["host"]["gcpt"]["sha256"]
+        guest = image["gcpt"]["binary_sha256"]
+    elif "virtual_manifest" in image and (archive / "gcpt/gcpt.bin").is_file():
+        host = image["gcpt"]["binary_sha256"]
+        guest = hashlib.sha256((archive / "gcpt/gcpt.bin").read_bytes()).hexdigest()
+    else:
+        return
+    if host != guest and hashlib.sha256(gcpt_bin.read_bytes()).hexdigest() == guest:
+        raise ValueError(f"cannot inject guest GCPT into Host checkpoint: {checkpoint_file}")
+
+
 def copy_prefix(source_path: Path, target_path: Path, byte_count: int) -> None:
     with source_path.open("rb") as source, target_path.open("r+b") as target:
         remaining = byte_count
@@ -137,6 +161,7 @@ def rewrite_checkpoint(
     checkpoint_file: Path,
     target_file: Path,
 ) -> None:
+    check_host_gcpt(checkpoint_file, gcpt_bin)
     checkpoint_stat = checkpoint_file.stat()
     target_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -163,6 +188,12 @@ def rewrite_checkpoint(
                 f"{checkpoint_file} ({raw_size} < {gcpt_size})"
             )
 
+        # Alpha fits in 4 KiB and reads slot zero. Multihart reads from 3 MiB.
+        slot = 0 if gcpt_size <= 0x1000 else 3 << 20
+        with raw_checkpoint.open("rb") as stream:
+            stream.seek(slot + 0xecdb0)
+            if int.from_bytes(stream.read(8), "little") != 0xbeef:
+                raise ValueError(f"GCPT and checkpoint layouts differ: {checkpoint_file}")
         copy_prefix(gcpt_bin, raw_checkpoint, gcpt_size)
         if compression == "gzip":
             compress_gzip(raw_checkpoint, rewritten_checkpoint)
