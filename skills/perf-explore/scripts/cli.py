@@ -113,6 +113,9 @@ def parser():
     update.add_argument('kind', choices=('paper', 'run', 'iteration'))
     update.add_argument('id')
     update.add_argument('--data', required=True)
+    sync = sub.add_parser('sync', help='Publish a completed run to the configured Feature database and dashboard')
+    sync.add_argument('id')
+    sync.add_argument('--data', help='Variant selection JSON or @file for a historical run')
     listing = sub.add_parser('list')
     listing.add_argument('table', choices=TABLES)
     listing.add_argument('--limit', type=int, default=100)
@@ -128,6 +131,17 @@ def parser():
     show.add_argument('table', choices=TABLES)
     show.add_argument('id')
     return p
+
+
+def sync_features(store, run_id, selection=None):
+    if not os.getenv('PERF_EXPLORE_FEATURE_DB'):
+        raise ValueError('Set PERF_EXPLORE_FEATURE_DB to an existing Feature database')
+    try:
+        from feature_sync import sync
+        return sync(store, run_id, selection)
+    except Exception as exc:
+        # The ledger is already committed. Publication is independently retryable.
+        raise ValueError(f'Feature sync failed for {run_id}: {exc}. Retry with sync {run_id}') from exc
 
 
 def main(argv=None):
@@ -226,6 +240,10 @@ def main(argv=None):
                 raise ValueError(f'Invalid update fields for {table}: {sorted(invalid)}. Writable fields: {fields}')
             values['id'] = args.id
             result = store.put(table, values)
+            if table == 'runs' and values.get('status') == 'completed' and os.getenv('PERF_EXPLORE_FEATURE_DB'):
+                result['feature_sync'] = sync_features(store, args.id)
+        elif args.command == 'sync':
+            result = sync_features(store, args.id, payload(args.data) if args.data else None)
         elif args.command == 'list':
             result = store.list(args.table, args.limit, args.offset, args.run, args.status, args.subsystem)
         elif args.command == 'query':

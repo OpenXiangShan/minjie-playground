@@ -16,7 +16,7 @@ MinJie Playground developed by [XiangShan team](https://github.com/OpenXiangShan
 
 Use [perf-analysis](skills/perf-analysis/) to diagnose bottlenecks and [perf-explore](skills/perf-explore/SKILL.md) to study mechanisms and run experiments. The skill includes the [exploration workflow](skills/perf-explore/references/workflow.md), [case studies](skills/perf-explore/references/cases.md) and ledger implementation. **The final report must be written in Chinese.**
 
-Run [`skills/perf-explore/scripts/cli.py`](skills/perf-explore/scripts/cli.py) from the repository root or use its absolute path from any other directory. The CLI requires Python 3.11+ and uses only the standard library.
+Run [`skills/perf-explore/scripts/cli.py`](skills/perf-explore/scripts/cli.py) from the repository root or use its absolute path from any other directory. The core ledger requires Python 3.11+ and uses only the standard library. [Feature database and dashboard publication](skills/perf-explore/references/cli.md#feature-publication) is optional.
 
 Before querying, [verify host, ledger mount and worktree visibility](skills/perf-explore/references/cli.md#ledger-access).
 

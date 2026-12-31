@@ -23,4 +23,6 @@ Follow the [evaluation and CI rules](references/workflow.md#completion-gate) and
 
 Record each stage immediately with [`skills/perf-explore/scripts/cli.py`](scripts/cli.py). From outside the repository, invoke the script by absolute path. See the [CLI reference](references/cli.md) for commands and fields and the [case studies](references/cases.md) for archived sources and limits on the evidence.
 
+When closing a KMHv3 SPEC06 run, follow [Feature publication](references/cli.md#feature-publication). With a configured Feature database, include the measured variants in the final ledger update and verify the returned sync receipt and dashboard. Keep adoption separate.
+
 Use the target project's build, simulation and diagnostic tools. Protect uncommitted changes, reuse existing runs and original artifacts, and respect the budget. Keep temporary files under `~/.tmp`. Isolate both `PERF_EXPLORE_HOME` and `PERF_EXPLORE_DB` when testing the CLI. Never run simulations on node033 or node035.
