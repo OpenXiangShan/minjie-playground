@@ -181,3 +181,14 @@ Tie each proposed experiment to a measured cause, unresolved bottleneck or limit
 Include an engineering provenance table with one row per arm. Record repository, branch, measured commit, patch, configuration, PR, CI run, commands and raw artifacts. Verify remote refs, PR scope, CI inputs, status and scores. Never invent branches, commits, PRs, links, pushes or CI results. Mark local, non-CI and unverified items explicitly.
 
 Update the run status, conclusion, lessons and final artifact path. Verify with `ledger show runs "$run"` and a short mechanism query. Maintain a single conclusion in the report and its ledger record.
+
+### Publish verified configurations
+
+For single-core KMHv3 SPEC06, prepare [Feature publication](cli.md#feature-publication) before the final update. Preserve the run's provenance and select one iteration per distinct measured configuration. Include meaningful regressions, ablations and extensions. Identify the recommended configuration in its title. Keep OFF, equivalent controls and repeat runs as supporting evidence only.
+
+```bash
+ledger update run "$run" --data @/absolute/path/completed.json
+ledger show runs "$run"
+```
+
+With `PERF_EXPLORE_FEATURE_DB` set, check the returned `feature_sync` status and variants. When publishing a site, query the deployed catalog by run ID, open a variant and check its CLEAN baseline and 29 program results. If publication fails, record the error and retry with `ledger sync "$run"`. A completed ledger record alone does not confirm publication.

@@ -1,6 +1,6 @@
 # perf-explore CLI
 
-Use [`skills/perf-explore/scripts/cli.py`](../scripts/cli.py) to record papers and experiments in the shared ledger. The CLI requires Python 3.11+ and uses only the standard library. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
+Use [`skills/perf-explore/scripts/cli.py`](../scripts/cli.py) to record papers and experiments in the shared ledger. The core ledger requires Python 3.11+ and uses only the standard library. Feature publication is optional. The agent makes research decisions using the [exploration workflow](workflow.md) and [perf-analysis](../../perf-analysis/). Use the target project's tools for builds, simulations and performance diagnosis.
 
 The [final report](workflow.md#final-report) must be written in Chinese. Preserve original English performance counter, stat, event and configuration names.
 
@@ -29,7 +29,7 @@ skills/perf-explore/scripts/cli.py show runs cache-study
 skills/perf-explore/scripts/cli.py stats
 ```
 
-The nine subcommands are `init`, `stats`, `paper`, `start`, `iterate`, `update`, `list`, `query` and `show`. Run `skills/perf-explore/scripts/cli.py <command> --help` for details. `init` initializes or checks the schema. Queries open an existing SQLite database in read-only mode.
+Run `skills/perf-explore/scripts/cli.py <command> --help` for details. `init` initializes or checks the schema. Queries open an existing SQLite database in read-only mode.
 
 - `paper --path` copies a local paper to `papers/<sha256>.<ext>`, verifies the content, deduplicates by hash and keeps unique absolute paths in `metadata_json.source_paths`. `source_path` tracks the latest import. Omit `--path` for metadata alone. Link the returned paper ID to a run with `start --paper-id` or `update run --data`.
 - `start` records the run immediately and creates `runs/<id>/ai_task.md` with the full [workflow](workflow.md), actual home and database, run ID, goal, bottleneck and worktree. Resume with `show runs <id>` and, if linked, `show papers <id>`. Existing task files stay intact.
@@ -52,6 +52,36 @@ Use absolute paths and UTC timestamps. Express gains as decimal fractions and us
 Valid statuses are `running`, `completed`, `promising`, `rejected` and `blocked`. Apply the [Completion Gate](workflow.md#completion-gate) before closing a run. Foreign keys and lineage checks prevent dangling references, parent iterations from other runs and cycles.
 
 `list` defaults to 100 rows per page. `query` matches a contiguous substring in a current paper, run or iteration field (50 rows per table). A long query with no hits suggests short keywords on stderr and leaves JSON stdout intact. Set `--limit` to 1–1000 and use `--offset` for pagination.
+
+## Feature publication
+
+The ledger works unchanged without `PERF_EXPLORE_FEATURE_DB`. To enable publication on the host that sees the artifacts, back up the existing `xs-history-context/v2` database and make the Feature project's `xs_paper_flow` modules available to Python. The two optional destinations accept local directories or rsync SSH destinations. Set only those you need.
+
+```bash
+export PYTHONPATH=/absolute/path/xs-paper-flow/src
+export PERF_EXPLORE_FEATURE_DB=/absolute/path/history_knowledge_contextual.sqlite
+export PERF_EXPLORE_FEATURE_SITE=/absolute/path/feature-db-web-v2
+export PERF_EXPLORE_FEATURE_MIRROR=host:/absolute/path/dashboard/reports/features/
+```
+
+For single-core KMHv3, set run `metrics.scope` to the runner's SPEC06 dataset name ending in `-0.3c`. Record the final report in `artifact_path`. Merge a `features` map into the existing run `provenance` before `update run` with `status=completed`. Each key names a configuration. The first subsystem is primary. Use the Feature catalog's subsystem IDs. Source paths and the measured commit count are optional.
+
+```json
+{
+  "banks2": {
+    "iteration": "cache-v1",
+    "title": "单项 · L1D 两路交织",
+    "subsystems": ["cache_core"],
+    "paths": ["src/cpu/o3/lsq.cc"],
+    "commit_count": 0
+  }
+}
+```
+
+- Select only distinct `promising`, `completed` or `rejected` iterations with `metrics.verified=145` and `metrics.identity` containing `baseline`, `candidate`, `seed` and `window`. Reserve `clean` for the shared unmodified baseline. Omit diagnostics, OFF and repeats. Identical official score vectors invalidate the selection.
+- Set iteration `evidence.baseline` to the CLEAN directory, `evidence.integrity` to the candidate gate file and `evidence.ci_run` to its CI identity or null. Keep the runner's `metadata.txt` and matching `checkpoints.lst` beside each gate. Only issue a verified gate after integrity and DiffTest checks. Both gates (CLEAN uses `gate.json`) require `status=verified`, `scorable=correct=145`, `commit`, `ci_run`, `ref` and `profile` hashes, configuration differences in `ini` (empty for CLEAN), and `official` with all 29 score/GHz values plus `int_avg`, `fp_avg` and `overall_avg`.
+- The importer verifies geometric means and writes one baseline and one experiment per selected configuration, with percent changes against CLEAN. A transaction covers scores, transitions, catalog, evidence and context. The run ID fixes the batch identity. Identical evidence returns `unchanged`. Conflicting evidence fails without replacing measurements.
+- The ledger commits first. Configured sync failures exit with code 2. The database must already exist. A site error leaves the database committed. Retry `sync RUN_ID` to re-export and publish using rsync. For an archived run without the map, use `sync RUN_ID --data @/absolute/path/features.json` with the map above. This reads the ledger without updating it. On split mounts use a consistent ledger snapshot and both ledger overrides.
 
 ## Repository and shared storage
 
