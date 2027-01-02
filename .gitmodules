@@ -9,6 +9,7 @@
 [submodule "NutShell"]
 	path = NutShell
 	url = https://github.com/OSCPU/NutShell.git
+	branch = master
 [submodule "env-scripts"]
 	path = env-scripts
 	url = https://github.com/OpenXiangShan/env-scripts.git
@@ -16,9 +17,11 @@
 [submodule "workload-builder"]
 	path = workload-builder
 	url = https://github.com/OpenXiangShan/workload-builder.git
+	branch = main
 [submodule "Bin2ddr"]
 	path = Bin2ddr
 	url = https://github.com/xiaokamikami/Bin2ddr
+	branch = main
 [submodule "NEMU"]
 	path = NEMU
 	url = https://github.com/OpenXiangShan/NEMU.git
