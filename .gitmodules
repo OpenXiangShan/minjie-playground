@@ -1,7 +1,11 @@
-[submodule "XiangShan"]
-	path = XiangShan
+[submodule "XiangShan-KMHV2"]
+	path = XiangShan-KMHV2
 	url = https://github.com/OpenXiangShan/XiangShan.git
 	branch = kunminghu-v2
+[submodule "XiangShan-KMHV3"]
+	path = XiangShan-KMHV3
+	url = https://github.com/OpenXiangShan/XiangShan.git
+	branch = kunminghu-v3
 [submodule "difftest"]
 	path = difftest
 	url = https://github.com/OpenXiangShan/difftest.git
