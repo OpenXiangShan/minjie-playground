@@ -1,3 +1,4 @@
 L2CacheConfig: { size: 512 KB, ways: 8, inclusive: true, banks: 4, tp: false, enableFlush: false }
 
 L3CacheConfig: { size: 1 MB, ways: 8, inclusive: false, banks: 1 }
+OpenLLCConfig: { size: 1 MB, ways: 8, banks: 1 }

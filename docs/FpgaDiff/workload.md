@@ -40,7 +40,7 @@ For AM targets, the top-level Makefile automatically derives:
 
 | Design | `AM_ARCH` | Extra CPP flags |
 |--------|-----------|-----------------|
-| `xiangshan` | `riscv64-xs` | `-DUART16550=1` |
+| `kmhv2` / `kmhv3` | `riscv64-xs` | `-DUART16550=1` |
 | `nutshell` | `riscv64-nutshell` | `-DUART16550=1` |
 
 `-DUART16550=1` selects the UART16550 runtime path in AM.
@@ -100,25 +100,29 @@ Use one of these two policies:
 | Random-initialize DDR | Preferred for H2C FPGA runs and random-memory testing | `make run_host RANDOM_MEM=1 SEED=...` |
 | Pad the workload image | Use when random DDR initialization is intentionally disabled | Pad the `.bin` to cover every region Linux may read, then rebuild/regenerate the workload artifacts |
 
-## DTS Profile: `xiangshan-fpga-AIA-mem16g`
+## DTS Profiles (`kmhv3` and `kmhv2`)
 
-For the current XiangShan V2 FPGA flow, Linux device-tree templates are
-generated at build time by `workload-builder/dts/generate-nemu-board-dts.py`
-into `workload-builder/build/generated-dts/`.
+Linux device-tree templates are generated at build time by
+`workload-builder/dts/generate-nemu-board-dts.py` into
+`workload-builder/build/generated-dts/`.
 
-The top-level flow uses `xiangshan-fpga-AIA-mem16g.dtb` by default:
+- `kmhv3` defaults to `WORKLOAD_DTB=xiangshan-fpga-noAIA-mem16g.dtb` and
+  `DTS_ISA_CONFIG=kunminghu-v3` (because `xiangshan-fpga-AIA-mem16g` currently
+  hardcodes the `kunminghu-v2` ISA declaration in `workload-builder`).
+- `kmhv2` defaults to `WORKLOAD_DTB=xiangshan-fpga-AIA-mem16g.dtb` and
+  `DTS_ISA_CONFIG=kunminghu-v2`.
 
 ```sh
-make workload xiangshan TARGET=linux/hello
+make workload kmhv3 TARGET=linux/hello
+make workload kmhv2 TARGET=linux/hello
 ```
 
 Internally, the flow:
 
-1. Builds the Linux workload with
-   `DEFAULT_DTB=xiangshan-fpga-AIA-mem16g` (and `DTS_ISA_CONFIG=kunminghu-v2`
-   for XiangShan non-AIA/QEMU DTS overrides)
+1. Builds the Linux workload with `DEFAULT_DTB=$(basename $(WORKLOAD_DTB))` and
+   the design-matching `DTS_ISA_CONFIG` (`kunminghu-v2` or `kunminghu-v3`)
 2. Generates the matching DTS and DTB
-3. Picks `workload-builder/build/linux-workloads/<workload>/dt/xiangshan-fpga-AIA-mem16g.dtb`
+3. Picks `workload-builder/build/linux-workloads/<workload>/dt/$(WORKLOAD_DTB)`
 4. Splices that DTB into the firmware image at `WORKLOAD_DTB_OFFSET_KB`
    (`2048` KiB / 2 MiB by default) before running Bin2ddr
 
@@ -170,8 +174,9 @@ make workload xiangshan TARGET=linux/hello WORKLOAD_DTB=xiangshan-fpga-noAIA.dtb
 ```
 
 The top-level Makefile removes the `.dtb` suffix, passes the same basename
-to workload-builder as `DEFAULT_DTB`, and sets `DTS_ISA_CONFIG=kunminghu-v2`
-for XiangShan so generated no-AIA/QEMU device trees stay aligned with V2.
+to workload-builder as `DEFAULT_DTB`, and sets `DTS_ISA_CONFIG` to
+`kunminghu-v2` for `kmhv2` or `kunminghu-v3` for `kmhv3` so generated
+no-AIA/QEMU device trees stay aligned with the selected XiangShan branch.
 
 ## NEMU and UART16550
 

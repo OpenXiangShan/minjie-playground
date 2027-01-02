@@ -8,18 +8,16 @@ BUILD_LOG_DIR ?= $(BUILD_DIR)/build-log
 LOG_STAMP := $(shell date +%Y%m%d-%H%M%S)
 TIME_STAMP := $(shell date +%H%M%S)
 
-DESIGN_GOAL := $(firstword $(filter xiangshan nutshell boom xs nut,$(MAKECMDGOALS)))
+DESIGN_GOAL := $(firstword $(filter kmhv3 kmhv2 nutshell boom nut,$(MAKECMDGOALS)))
 DESIGN ?= $(DESIGN_GOAL)
-ifeq ($(DESIGN),xs)
-override DESIGN := xiangshan
-endif
 ifeq ($(DESIGN),nut)
 override DESIGN := nutshell
 endif
 JOBS ?= 16
 NO_DIFF ?= 0
 
-XS_HOME := $(ROOT_DIR)/XiangShan
+XS_KMHV2_HOME := $(ROOT_DIR)/XiangShan-KMHV2
+XS_KMHV3_HOME := $(ROOT_DIR)/XiangShan-KMHV3
 NUT_HOME := $(ROOT_DIR)/NutShell
 BOOM_HOME ?= $(ROOT_DIR)/riscv-boom
 WORKLOAD_HOME := $(ROOT_DIR)/workload-builder
@@ -39,7 +37,8 @@ BOOM_CONFIG ?= MediumBoomFpgaConfig
 
 # DESIGN:CPU:DESIGN_HOME
 DESIGN_TABLE = \
-	xiangshan:kmh:$(XS_HOME) \
+	kmhv3:kmh:$(XS_KMHV3_HOME) \
+	kmhv2:kmh:$(XS_KMHV2_HOME) \
 	nutshell:nutshell:$(NUT_HOME) \
 	boom:boom:$(BOOM_HOME)
 DESIGN_INFO = $(subst :, ,$(or $(filter $(DESIGN):%,$(DESIGN_TABLE)),$(firstword $(DESIGN_TABLE))))
@@ -56,7 +55,8 @@ VERILOG_LOG ?= $(BUILD_LOG_DIR)/verilog/verilog-$(DESIGN)-$(LOG_STAMP).log
 HOST_LOG ?= $(BUILD_LOG_DIR)/host/host-$(DESIGN)-$(LOG_STAMP).log
 WORKLOAD_LOG ?= $(BUILD_LOG_DIR)/workload/workload-$(WORKLOAD_TAG)-$(LOG_STAMP).log
 
-NEMU_CONFIG ?= riscv64-$(if $(filter nutshell boom,$(DESIGN)),$(DESIGN),xs-kmhv2)-$(if $(filter fast fork,$(REF_MODE)),fastref,ref)_defconfig
+NEMU_PREFIX = $(if $(filter nutshell boom,$(DESIGN)),$(DESIGN),$(if $(filter kmhv2,$(DESIGN)),xs-kmhv2,$(if $(filter kmhv3,$(DESIGN)),xs,)))
+NEMU_CONFIG ?= $(if $(NEMU_PREFIX),riscv64-$(NEMU_PREFIX)-$(if $(filter fast fork,$(REF_MODE)),fastref,ref)_defconfig,)
 NEMU_SO_NAME ?= riscv64-nemu-interpreter-so
 READY_TO_RUN_DIR ?= $(ROOT_DIR)/ready-to-run
 NEMU_OUT_DIR ?= $(READY_TO_RUN_DIR)/$(NEMU_CONFIG)
@@ -78,7 +78,7 @@ FPGA_RUNTIME ?= $(FPGA_HOST)
 FPGA_DIFF_HOME := $(ROOT_DIR)/env-scripts/fpga_diff
 
 CPU ?= $(word 2,$(DESIGN_INFO))
-SUFFIX ?=
+SUFFIX ?= $(if $(filter kmhv3 kmhv2,$(DESIGN)),$(DESIGN),)
 ifeq ($(NO_DIFF),1)
 ifeq ($(filter nodiff nodiff-%,$(SUFFIX)),)
 override SUFFIX := nodiff$(if $(strip $(SUFFIX)),-$(strip $(SUFFIX)),)
@@ -113,8 +113,8 @@ define require_var
 endef
 
 define require_design
-	@test "$(DESIGN)" = "xiangshan" -o "$(DESIGN)" = "nutshell" -o "$(DESIGN)" = "boom" || { \
-		echo "ERROR: pass DESIGN=xiangshan/nutshell/boom or make $@ xiangshan/nutshell/boom"; \
+	@test "$(DESIGN)" = "kmhv3" -o "$(DESIGN)" = "kmhv2" -o "$(DESIGN)" = "nutshell" -o "$(DESIGN)" = "boom" || { \
+		echo "ERROR: pass DESIGN=kmhv3/kmhv2/nutshell/boom or make $@ kmhv3/kmhv2/nutshell/boom"; \
 		exit 1; \
 	}
 endef
@@ -152,9 +152,9 @@ WORKLOAD_AM_BIN_DIR := $(WORKLOAD_HOME)/build/am-workloads/$(WORKLOAD_NAME)/pack
 WORKLOAD_OUT_DIR ?= $(READY_TO_RUN_DIR)/$(WORKLOAD_TAG)
 WORKLOAD_OUT_BIN ?= $(WORKLOAD_OUT_DIR)/$(WORKLOAD_TAG).bin
 WORKLOAD_OUT_TXT ?= $(WORKLOAD_OUT_DIR)/$(WORKLOAD_TAG).txt
-WORKLOAD_DTB ?= xiangshan-fpga-AIA-mem16g.dtb
+WORKLOAD_DTB ?= $(if $(filter kmhv2,$(DESIGN)),xiangshan-fpga-AIA-mem16g.dtb,xiangshan-fpga-noAIA-mem16g.dtb)
 WORKLOAD_DTB_OFFSET_KB ?= 2048
-DTS_ISA_CONFIG ?= $(if $(filter xiangshan,$(DESIGN)),kunminghu-v2,)
+DTS_ISA_CONFIG ?= $(if $(filter kmhv2,$(DESIGN)),kunminghu-v2,$(if $(filter kmhv3,$(DESIGN)),kunminghu-v3,))
 BIN2DDR_ARGS ?=
 
 # AM workload: select ARCH and CPPFLAGS based on DESIGN
@@ -171,21 +171,22 @@ RUN_LOG ?= $(BUILD_DIR)/run-log/run-$$(date +%Y%m%d-%H%M%S).log
 
 .PHONY: help init link_difftest clean verilog release host project bit \
 	write_bitstream write_flash write_ddr reset_cpu workload nemu run_host ila_clear \
-	xiangshan nutshell boom xs nut
+	kmhv3 kmhv2 nutshell boom nut
 
 help:
 	@printf '%s\n' 'FpgaDiff playground targets:'
 	@printf '%s\n' '  make init                         init top submodules; run submodule init where available'
-	@printf '%s\n' '  make verilog xiangshan            build XiangShan FPGA DiffTest Verilog'
+	@printf '%s\n' '  make verilog kmhv3                build XiangShan KMHV3 FPGA DiffTest Verilog'
+	@printf '%s\n' '  make verilog kmhv2                build XiangShan KMHV2 FPGA DiffTest Verilog'
 	@printf '%s\n' '  make verilog nutshell             build NutShell FPGA DiffTest Verilog'
 	@printf '%s\n' '  make verilog boom                 build MediumBoomFpgaConfig'
-	@printf '%s\n' '  make release xiangshan            package RTL/difftest release'
-	@printf '%s\n' '  make host xiangshan FPGA_HOST_HOME=...'
-	@printf '%s\n' '  make project xiangshan            prepare a vivado (default) or uvhs project'
-	@printf '%s\n' '  make bit xiangshan                build with FPGA_BACKEND=vivado (default) or uvhs'
-	@printf '%s\n' '  make workload xiangshan TARGET=am/hello  build workload and generate ready-to-run/<design>-<target>'
-	@printf '%s\n' '  make workload xiangshan TARGET=linux/hello  # defaults to xiangshan-fpga-AIA-mem16g.dtb'
-	@printf '%s\n' '  make nemu                         build NEMU ref so into ready-to-run/<NEMU_CONFIG>/'
+	@printf '%s\n' '  make release kmhv3                package RTL/difftest release (or kmhv2/nutshell/boom)'
+	@printf '%s\n' '  make host kmhv3 FPGA_HOST_HOME=...'
+	@printf '%s\n' '  make project kmhv3                prepare a vivado (default) or uvhs project'
+	@printf '%s\n' '  make bit kmhv3                    build with FPGA_BACKEND=vivado (default) or uvhs'
+	@printf '%s\n' '  make workload kmhv3 TARGET=am/hello     build workload and generate ready-to-run/<design>-<target>'
+	@printf '%s\n' '  make workload kmhv3 TARGET=linux/hello  # kmhv3 defaults to xiangshan-fpga-noAIA-mem16g.dtb; kmhv2 to xiangshan-fpga-AIA-mem16g.dtb'
+	@printf '%s\n' '  make nemu kmhv3                   build NEMU ref so into ready-to-run/<NEMU_CONFIG>/ (or kmhv2/nutshell/boom)'
 	@printf '%s\n' '  make write_bitstream FPGA_BIT_HOME=...'
 	@printf '%s\n' '  make write_flash WORKLOAD=<boot-image> FPGA_BIT_HOME=...'
 	@printf '%s\n' '  make write_ddr WORKLOAD=<workload-dir-or-txt> FPGA_BIT_HOME=...'
@@ -194,7 +195,7 @@ help:
 	@printf '%s\n' ''
 	@printf '%s\n' 'run_host auto-finds fpga-host under FPGA_BIT_HOME and .bin/.txt under WORKLOAD.'
 	@printf '%s\n' 'Set WORKLOAD_DTB=<dtb-name> to override the default Linux DTB splice before Bin2ddr.'
-	@printf '%s\n' 'DTS_ISA_CONFIG defaults to kunminghu-v2 for XiangShan non-AIA/QEMU DTS overrides.'
+	@printf '%s\n' 'DTS_ISA_CONFIG defaults to kunminghu-v3 for kmhv3 and kunminghu-v2 for kmhv2.'
 	@printf '%s\n' 'Vector DiffTest is enabled by default; set DIFFTEST_EXCLUDE=Vec for a no-vector build.'
 	@printf '%s\n' 'Set DIFF=/path/to/nemu-so for diff mode; leave DIFF empty for --no-diff.'
 	@printf '%s\n' 'Set FPGA_BACKEND=uvhs to use the UVHS compile, runtime, memory, reset, and ILA paths.'
@@ -208,10 +209,12 @@ help:
 # their submodule init checks out the shared difftest to their gitlink commits.
 init:
 	git submodule update --init
-	git -C $(XS_HOME) config submodule.difftest.update none
+	git -C $(XS_KMHV2_HOME) config submodule.difftest.update none
+	git -C $(XS_KMHV3_HOME) config submodule.difftest.update none
 	git -C $(NUT_HOME) config submodule.difftest.update none
 	git -C $(BOOM_HOME) config submodule.difftest.update none
-	$(MAKE) -C $(XS_HOME) init
+	$(MAKE) -C $(XS_KMHV2_HOME) init
+	$(MAKE) -C $(XS_KMHV3_HOME) init
 	$(MAKE) -C $(BOOM_HOME) init
 	$(MAKE) -C $(WORKLOAD_HOME) init
 	$(MAKE) -C $(BIN2DDR_HOME) FPGA=1
@@ -243,8 +246,8 @@ else ifeq ($(DESIGN),boom)
 		-j$(JOBS) 2>&1 | tee $(VERILOG_LOG)
 else
 	set -o pipefail; \
-	NOOP_HOME=$(XS_HOME) \
-	$(MAKE) -C $(XS_HOME) verilog FPGA=1 CONFIG=$(XS_CONFIG) \
+	NOOP_HOME=$(DESIGN_HOME) \
+	$(MAKE) -C $(DESIGN_HOME) verilog FPGA=1 CONFIG=$(XS_CONFIG) \
 		DEBUG_ARGS="$(XS_DEBUG_ARGS)" -j$(JOBS) 2>&1 | tee $(VERILOG_LOG)
 endif
 
@@ -399,6 +402,7 @@ workload:
 		$(BIN2DDR_ARGS) 2>&1 | tee -a $(WORKLOAD_LOG)
 
 nemu:
+	@test -n "$(NEMU_CONFIG)" || { echo "ERROR: pass NEMU_CONFIG=... or make nemu kmhv3/kmhv2/nutshell/boom"; exit 1; }
 	mkdir -p "$(NEMU_OUT_DIR)" $(dir $(NEMU_LOG))
 	set -o pipefail; $(MAKE) -C $(NEMU_HOME) NEMU_HOME=$(NEMU_HOME) $(NEMU_CONFIG) 2>&1 | tee $(NEMU_LOG)
 	set -o pipefail; $(MAKE) -C $(NEMU_HOME) NEMU_HOME=$(NEMU_HOME) -j$(JOBS) 2>&1 | tee -a $(NEMU_LOG)
@@ -448,5 +452,5 @@ run_host:
 	((host_status == 0)) || exit $$host_status; \
 	exit $$runtime_status
 
-xiangshan nutshell boom xs nut:
+kmhv3 kmhv2 nutshell boom nut:
 	@:

@@ -7,8 +7,9 @@ minjie-playground/
 ├── Makefile                 # Top-level build orchestrator
 ├── AGENTS.md                # Agent guidelines (points here)
 ├── docs/                    # Project documentation
-├── difftest/                # DiffTest framework (shared by XS & NutShell)
-├── XiangShan/               # XiangShan RTL source
+├── difftest/                # DiffTest framework (shared by XS, NutShell & BOOM)
+├── XiangShan-KMHV2/         # XiangShan Kunminghu V2 RTL (kunminghu-v2)
+├── XiangShan-KMHV3/         # XiangShan Kunminghu V3 RTL (kunminghu-v3)
 ├── NutShell/                # NutShell RTL source
 ├── riscv-boom/              # BOOM RTL source (dev-difftest)
 ├── NEMU/                    # NEMU reference model
@@ -29,8 +30,9 @@ minjie-playground/
 
 | Component | Role |
 |-----------|------|
-| `difftest/` | DiffTest hardware modules + software checkers + FPGA host binary. Linked into both XiangShan and NutShell via `make init`. |
-| `XiangShan/` | XiangShan (KunMinghu) RTL. Generates Verilog for FPGA synthesis. |
+| `difftest/` | DiffTest hardware modules + software checkers + FPGA host binary. Linked into XiangShan-KMHV2, XiangShan-KMHV3, NutShell, and BOOM via `make init`. |
+| `XiangShan-KMHV2/` | XiangShan Kunminghu V2 RTL (`kunminghu-v2`). Generates Verilog for FPGA synthesis (`DESIGN=kmhv2`). |
+| `XiangShan-KMHV3/` | XiangShan Kunminghu V3 RTL (`kunminghu-v3`). Generates Verilog for FPGA synthesis (`DESIGN=kmhv3`). |
 | `NutShell/` | NutShell RTL. Generates Verilog for FPGA synthesis. |
 | `riscv-boom/` | BOOM RTL. Generates FPGA Verilog with external MMIO AXI. |
 | `NEMU/` | RISC-V emulator used as the DiffTest reference model. Compiled into a `.so` shared library. |

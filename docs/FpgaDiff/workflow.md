@@ -4,8 +4,8 @@ This document describes the end-to-end FPGA DiffTest flow. Each step lists optio
 
 ## Common Placeholders And Hosts
 
-- `<DESIGN>`: top-level design target such as `xiangshan` or `nutshell`
-- `<XS_CONFIG>`: XiangShan config used for `make verilog xiangshan`
+- `<DESIGN>`: top-level design target (`kmhv3`, `kmhv2`, `nutshell`, `boom`)
+- `<XS_CONFIG>`: XiangShan config used for `make verilog kmhv3` / `make verilog kmhv2`
 - `<user@fpga-build-host>`: NFS-sharing remote build machine
 - `<user@fpga-runtime>`: programming/runtime machine
 - `<user@fpga-host>`: XDMA and `fpga-host` machine
@@ -32,7 +32,7 @@ interprets literal `<` and `>` as redirection operators.
 | `DIFFTEST_CONFIG` | `ESBIFDU` | DiffTest config letters |
 | `DIFFTEST_EXCLUDE` | empty | Comma-separated exclude list, such as `Vec` |
 | `JOBS` | `16` | Parallel compilation jobs |
-| `XS_CONFIG` | `FpgaDiffDefaultConfig` | XiangShan config used for `xiangshan` builds |
+| `XS_CONFIG` | `FpgaDiffDefaultConfig` | XiangShan config used for `kmhv3` / `kmhv2` builds |
 
 ### Example
 
@@ -45,11 +45,12 @@ make verilog $DESIGN
 
 Output: Verilog files under `<design>/build/`.
 
-For the XiangShan external-LLC flow, select the matching configuration and pass
-the generator flag explicitly:
+For the XiangShan KMHV2 external-LLC flow, select the matching configuration
+and pass the generator flag explicitly (`FpgaDiffKMHV2Config` is V2-only; V3
+uses `FpgaDiffDefaultConfig` or `FpgaDiffMinimalConfig`):
 
 ```sh
-make verilog xiangshan \
+make verilog kmhv2 \
   XS_CONFIG=FpgaDiffKMHV2Config \
   XS_DEBUG_ARGS="--difftest-config ESBIFDU --external-llc"
 ```
@@ -114,7 +115,7 @@ The default host build enables `CONFIG_USE_XDMA_H2C`, so `fpga-host` writes the 
 | `FPGA_BACKEND` | `vivado` | Select `vivado` or `uvhs` for FPGA build and runtime commands |
 | `DIFFTEST_HOSTIF` | `XDMA` | Host transport interface: `XDMA` or UVHS-only `GBUS` |
 | `BIT_SRC_DIR` | latest release | Release directory used for synthesis |
-| `SUFFIX` | empty | Suffix used by the default project name |
+| `SUFFIX` | `kmhv3`/`kmhv2` for XiangShan; empty otherwise | Suffix used by the default project name |
 | `BIT_TAG` | `<design>-<timestamp>` | Bitstream bundle directory name under `bitstream/` |
 | `RTL_INCLUDE` | empty | Extra RTL file, directory, or file list forwarded to `env-scripts/fpga_diff` |
 
@@ -185,24 +186,25 @@ make project FPGA_BACKEND=<FPGA_BACKEND> \
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `NEMU_CONFIG` | `riscv64-xs-kmhv2-ref_defconfig` for XiangShan | NEMU defconfig used to build the reference SO |
-| `REF_MODE` | empty | `fast` or `fork` selects the FAST REF profile for XiangShan, NutShell or BOOM |
+| `NEMU_CONFIG` | `riscv64-xs-ref_defconfig` (`kmhv3`), `riscv64-xs-kmhv2-ref_defconfig` (`kmhv2`) | NEMU defconfig used to build the reference SO |
+| `REF_MODE` | empty | `fast` or `fork` selects the FAST REF profile for `kmhv3`, `kmhv2`, `nutshell`, or `boom` |
 
 ### Example
 
 ```sh
-export NEMU_CONFIG=<NEMU_CONFIG>
-make nemu NEMU_CONFIG=$NEMU_CONFIG
+make nemu $DESIGN
 ```
 
 Output: `ready-to-run/$NEMU_CONFIG/riscv64-nemu-interpreter-so`
 
-NEMU tracks upstream `master`. XiangShan uses the Kunminghu V2 profiles to
-match its `kunminghu-v2` RTL; NutShell uses `riscv64-nutshell-ref_defconfig`.
-`DESIGN=boom` selects `riscv64-boom-ref_defconfig`. For all three designs,
-`REF_MODE=fast` or `REF_MODE=fork` selects the corresponding `-fastref_defconfig`,
-which enables the shared FAST reference and store hashing used by DiffTest fork
-checking. An explicit `NEMU_CONFIG` overrides these defaults.
+NEMU tracks upstream `master`. `kmhv3` uses `riscv64-xs-ref_defconfig` to match
+`XiangShan-KMHV3` (`kunminghu-v3`), `kmhv2` uses
+`riscv64-xs-kmhv2-ref_defconfig` to match `XiangShan-KMHV2` (`kunminghu-v2`),
+`nutshell` uses `riscv64-nutshell-ref_defconfig`, and `boom` uses
+`riscv64-boom-ref_defconfig`. For all designs, `REF_MODE=fast` or
+`REF_MODE=fork` selects the corresponding `-fastref_defconfig`, which enables
+the shared FAST reference and store hashing used by DiffTest fork checking. Pass
+a design target or an explicit `NEMU_CONFIG`.
 
 ## Step 6: Build Workload
 
@@ -211,9 +213,9 @@ checking. An explicit `NEMU_CONFIG` overrides these defaults.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `TARGET` | `linux/hello` | Workload-builder target |
-| `WORKLOAD_DTB` | `xiangshan-fpga-AIA-mem16g.dtb` | Linux DTS selection and DTB used before Bin2ddr |
+| `WORKLOAD_DTB` | `xiangshan-fpga-noAIA-mem16g.dtb` (`kmhv3`), `xiangshan-fpga-AIA-mem16g.dtb` (`kmhv2`) | Linux DTS selection and DTB used before Bin2ddr |
 | `WORKLOAD_DTB_OFFSET_KB` | `2048` | DTB splice offset in KiB (matches workload-builder 2 MiB DTB layout) |
-| `DTS_ISA_CONFIG` | `kunminghu-v2` for XiangShan | ISA config forwarded to workload-builder for non-AIA/QEMU DTS profiles |
+| `DTS_ISA_CONFIG` | `kunminghu-v3` (`kmhv3`), `kunminghu-v2` (`kmhv2`) | ISA config forwarded to workload-builder for non-AIA/QEMU DTS profiles |
 | `AM_ARCH` | inferred from `DESIGN` | AM ISA/platform selection |
 
 ### Example
