@@ -58,5 +58,5 @@ minjie-playground/
 | `build/release/latest-<design>.path` | Absolute path to the most recent release (for local use) |
 | `build/release/latest-<design>.name` | Release directory name only (for constructing remote paths) |
 | `env-scripts/fpga_diff/Makefile` | Vivado/UVHS project, build, programming, memory, and runtime targets |
-| `workload-builder/dts/*.dts.in` | Device tree templates for each platform |
+| `workload-builder/dts/` | Build-time device tree generator and platform profiles |
 | `difftest/docs/` | DiffTest internal documentation (hardware pipeline, software checkers, config letters) |

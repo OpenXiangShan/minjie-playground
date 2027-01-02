@@ -112,6 +112,7 @@ The default host build enables `CONFIG_USE_XDMA_H2C`, so `fpga-host` writes the 
 | `FPGA_BUILD_REMOTE` | empty | Optional NFS-sharing FPGA build machine |
 | `REMOTE_ENV` | `source ~/.bash_profile &&` | Environment setup for every SSH command |
 | `FPGA_BACKEND` | `vivado` | Select `vivado` or `uvhs` for FPGA build and runtime commands |
+| `DIFFTEST_HOSTIF` | `XDMA` | Host transport interface: `XDMA` or UVHS-only `GBUS` |
 | `BIT_SRC_DIR` | latest release | Release directory used for synthesis |
 | `SUFFIX` | empty | Suffix used by the default project name |
 | `BIT_TAG` | `<design>-<timestamp>` | Bitstream bundle directory name under `bitstream/` |
@@ -211,6 +212,8 @@ checking. An explicit `NEMU_CONFIG` overrides these defaults.
 |----------|---------|-------------|
 | `TARGET` | `linux/hello` | Workload-builder target |
 | `WORKLOAD_DTB` | `xiangshan-fpga-AIA-mem16g.dtb` | Linux DTS selection and DTB used before Bin2ddr |
+| `WORKLOAD_DTB_OFFSET_KB` | `2048` | DTB splice offset in KiB (matches workload-builder 2 MiB DTB layout) |
+| `DTS_ISA_CONFIG` | `kunminghu-v2` for XiangShan | ISA config forwarded to workload-builder for non-AIA/QEMU DTS profiles |
 | `AM_ARCH` | inferred from `DESIGN` | AM ISA/platform selection |
 
 ### Example
@@ -273,8 +276,9 @@ rsync -a "$BOOTRAM_BIN" "$FPGA_RUNTIME:$REMOTE_DIR/ready-to-run/bootram.bin"
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FPGA_BACKEND` | `vivado` | Use the same backend selected for `make bit` |
-| `FPGA_HOST` | local | XDMA and `fpga-host` machine; empty means local |
-| `FPGA_COMPUTE_HOST` | `$FPGA_HOST` | Separate Vivado REF host; enables XDMA relay when different |
+| `DIFFTEST_HOSTIF` | `XDMA` | Host transport interface: `XDMA` or UVHS-only `GBUS` |
+| `FPGA_HOST` | local | Board/transport host (`XDMA` card or `GBUS` runtime daemon); empty means local |
+| `FPGA_COMPUTE_HOST` | `$FPGA_HOST` | Separate REF compute host; enables `relay_host_env` when different from `FPGA_HOST` |
 | `FPGA_RUNTIME` | `$FPGA_HOST` | Bitstream, reset, memory, and ILA machine; empty means local |
 | `REMOTE_DIR` | current checkout | Minjie checkout path on `FPGA_HOST` and `FPGA_RUNTIME` |
 | `REMOTE_ENV` | `source ~/.bash_profile &&` | Environment setup for every SSH command |
@@ -313,10 +317,14 @@ make run_host \
   DIFF=$REMOTE_DIR/ready-to-run/$NEMU_CONFIG/riscv64-nemu-interpreter-so
 ```
 
-For Vivado relay, add `FPGA_COMPUTE_HOST=<compute-host>` to `make run_host`.
-Install the matching `fpga-xdma-relay` in `FPGA_HOST`'s `PATH`, and stage the
+When the FPGA board host CPU cannot keep up with high-frequency FastREF/ForkREF
+checking, use relay mode to keep device I/O on the board host while offloading
+`fpga-host` and REF workers to a stronger compute host over TCP (with MASK-COL
++ ZSTD compression enabled by default). Add `FPGA_COMPUTE_HOST=<compute-host>`
+to `make run_host`, install the matching `fpga-xdma-relay` (or `fpga-gbus-relay`
+for UVHS `DIFFTEST_HOSTIF=GBUS`) in `FPGA_HOST`'s `PATH`, and stage the
 release, workload and REF at the same paths on the compute host. Relay defaults
-and environment overrides are described in
+and environment overrides (`FPGA_RELAY_*`) are described in
 [env-scripts](../../env-scripts/fpga_diff/tools/relay/README.md).
 
 An external-LLC Vivado image also requires its boot ROM in the writable boot
@@ -417,6 +425,15 @@ make run_host \
   DIFF=<NEMU_SO> \
   CPU=<CPU> SUFFIX=<tag>
 ```
+
+For UVHS GBus (`DIFFTEST_HOSTIF=GBUS`), set `FPGA_HOST=$FPGA_RUNTIME` and
+`FPGA_COMPUTE_HOST=<compute-host>` so `make run_host` invokes `relay_host_env`
+on the compute host: it starts `fpga-gbus-relay` (the only binary linking
+`libuvgbus.so`, over local `127.0.0.1`) on `$FPGA_RUNTIME` via SSH, exports
+`FPGA_RELAY_*` and `FPGA_HOST_CLEANUP_CMD`, and runs standard `fpga-host` on
+the compute host with zero `libuvgbus.so` dependency. See
+[relay/README.md](../../env-scripts/fpga_diff/tools/relay/README.md) and
+[uvhs/GBUS.md](../../env-scripts/fpga_diff/uvhs/GBUS.md) for the exact commands.
 
 env-scripts discovers enabled non-global capture clocks from `query -capture`
 when it arms ILA, so the caller does not provide gated-clock paths.
