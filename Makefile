@@ -85,6 +85,7 @@ override SUFFIX := nodiff$(if $(strip $(SUFFIX)),-$(strip $(SUFFIX)),)
 endif
 endif
 FPGA_BACKEND ?= vivado
+DIFFTEST_HOSTIF ?= XDMA
 FPGA_KEEP_RUNTIME ?= 0
 BIND_UART ?= 1
 BIT_SRC_DIR ?= $(shell cat "$(RELEASE_LATEST_PATH)" 2>/dev/null)
@@ -152,6 +153,8 @@ WORKLOAD_OUT_DIR ?= $(READY_TO_RUN_DIR)/$(WORKLOAD_TAG)
 WORKLOAD_OUT_BIN ?= $(WORKLOAD_OUT_DIR)/$(WORKLOAD_TAG).bin
 WORKLOAD_OUT_TXT ?= $(WORKLOAD_OUT_DIR)/$(WORKLOAD_TAG).txt
 WORKLOAD_DTB ?= xiangshan-fpga-AIA-mem16g.dtb
+WORKLOAD_DTB_OFFSET_KB ?= 2048
+DTS_ISA_CONFIG ?= $(if $(filter xiangshan,$(DESIGN)),kunminghu-v2,)
 BIN2DDR_ARGS ?=
 
 # AM workload: select ARCH and CPPFLAGS based on DESIGN
@@ -191,9 +194,11 @@ help:
 	@printf '%s\n' ''
 	@printf '%s\n' 'run_host auto-finds fpga-host under FPGA_BIT_HOME and .bin/.txt under WORKLOAD.'
 	@printf '%s\n' 'Set WORKLOAD_DTB=<dtb-name> to override the default Linux DTB splice before Bin2ddr.'
+	@printf '%s\n' 'DTS_ISA_CONFIG defaults to kunminghu-v2 for XiangShan non-AIA/QEMU DTS overrides.'
 	@printf '%s\n' 'Vector DiffTest is enabled by default; set DIFFTEST_EXCLUDE=Vec for a no-vector build.'
 	@printf '%s\n' 'Set DIFF=/path/to/nemu-so for diff mode; leave DIFF empty for --no-diff.'
 	@printf '%s\n' 'Set FPGA_BACKEND=uvhs to use the UVHS compile, runtime, memory, reset, and ILA paths.'
+	@printf '%s\n' 'Set DIFFTEST_HOSTIF=GBUS with FPGA_BACKEND=uvhs to use UVHS GBus instead of XDMA.'
 	@printf '%s\n' 'Set FPGA_HOST, optionally FPGA_COMPUTE_HOST and FPGA_RUNTIME.'
 	@printf '%s\n' 'Use FPGA_KEEP_RUNTIME=1 for consecutive runs.'
 	@printf '%s\n' ''
@@ -279,7 +284,7 @@ host:
 project:
 	$(call remote,$(FPGA_BUILD_REMOTE),$(ROOT_DIR),\
 		$(MAKE) -C $(FPGA_DIFF_HOME) project \
-		FPGA_BACKEND=$(FPGA_BACKEND) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
+		FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
 		CORE_DIR=$(CORE_DIR) RTL_INCLUDE="$(RTL_INCLUDE)" NO_DIFF=$(NO_DIFF))
 
 bit:
@@ -304,14 +309,14 @@ bit:
 		mkdir -p $(dir $(BIT_LOG)) "$(BIT_OUT_DIR)")
 	$(call remote,$(FPGA_BUILD_REMOTE),$(ROOT_DIR),\
 		set -o pipefail; \
-		$(MAKE) -C $(FPGA_DIFF_HOME) bitstream FPGA_BACKEND=$(FPGA_BACKEND) \
+		$(MAKE) -C $(FPGA_DIFF_HOME) bitstream FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) \
 			CPU=$(CPU) SUFFIX="$(SUFFIX)" CORE_DIR=$(CORE_DIR) \
 			RTL_INCLUDE="$(RTL_INCLUDE)" NO_DIFF=$(NO_DIFF) \
 			2>&1 | tee $(BIT_LOG))
 	$(call remote,$(FPGA_BUILD_REMOTE),$(ROOT_DIR),\
 		set -o pipefail; \
 		release_src="$(BIT_SRC_DIR)"; \
-		$(MAKE) -C $(FPGA_DIFF_HOME) stage_bitstream FPGA_BACKEND=$(FPGA_BACKEND) \
+		$(MAKE) -C $(FPGA_DIFF_HOME) stage_bitstream FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) \
 			CPU=$(CPU) SUFFIX="$(SUFFIX)" NO_DIFF=$(NO_DIFF) \
 			FPGA_BIT_ARTIFACT_DIR=$(BIT_OUT_DIR) && \
 		cp -a "$$release_src" "$(BIT_OUT_DIR)/" && \
@@ -319,24 +324,28 @@ bit:
 		echo "FPGA_BIT_HOME=$(BIT_OUT_DIR)")
 
 write_bitstream:
+ifeq ($(DIFFTEST_HOSTIF),XDMA)
 ifneq ($(strip $(FPGA_RUNTIME)),$(strip $(FPGA_HOST)))
 	$(call remote,$(FPGA_HOST),$(REMOTE_DIR),\
 		$(MAKE) -C env-scripts/fpga_diff pcie_remove)
 endif
+endif
 	$(call remote,$(FPGA_RUNTIME),$(REMOTE_DIR),\
 		$(MAKE) -C env-scripts/fpga_diff write_bitstream \
-		FPGA_BACKEND=$(FPGA_BACKEND) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
+		FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
 		NO_DIFF=$(NO_DIFF) FPGA_BIT_HOME="$(call abs_path,$(FPGA_BIT_HOME))")
+ifeq ($(DIFFTEST_HOSTIF),XDMA)
 ifneq ($(strip $(FPGA_RUNTIME)),$(strip $(FPGA_HOST)))
 	$(call remote,$(FPGA_HOST),$(REMOTE_DIR),\
 		$(MAKE) -C env-scripts/fpga_diff pcie_rescan)
+endif
 endif
 
 write_flash:
 	$(call require_var,WORKLOAD)
 	$(call remote,$(FPGA_RUNTIME),$(REMOTE_DIR),\
 		bootrom=$(call abs_path,$(WORKLOAD)); \
-		$(MAKE) -C env-scripts/fpga_diff write_flash FPGA_BACKEND=$(FPGA_BACKEND) \
+		$(MAKE) -C env-scripts/fpga_diff write_flash FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) \
 		CPU=$(CPU) SUFFIX="$(SUFFIX)" NO_DIFF=$(NO_DIFF) \
 		FPGA_BIT_HOME="$(call abs_path,$(FPGA_BIT_HOME))" WORKLOAD="$$bootrom")
 
@@ -345,20 +354,20 @@ write_ddr:
 	$(call remote,$(FPGA_RUNTIME),$(REMOTE_DIR),\
 		workload=$(call abs_path,$(WORKLOAD)); \
 		test -d "$$workload" && workload=$$(echo "$$workload"/*.txt) || true; \
-		$(MAKE) -C env-scripts/fpga_diff write_ddr FPGA_BACKEND=$(FPGA_BACKEND) \
+		$(MAKE) -C env-scripts/fpga_diff write_ddr FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) \
 		CPU=$(CPU) SUFFIX="$(SUFFIX)" NO_DIFF=$(NO_DIFF) \
 		FPGA_BIT_HOME="$(call abs_path,$(FPGA_BIT_HOME))" WORKLOAD="$$workload")
 
 reset_cpu:
 	$(call remote,$(FPGA_RUNTIME),$(REMOTE_DIR),\
 		$(MAKE) -C env-scripts/fpga_diff reset_cpu \
-		FPGA_BACKEND=$(FPGA_BACKEND) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
+		FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
 		NO_DIFF=$(NO_DIFF) FPGA_BIT_HOME="$(call abs_path,$(FPGA_BIT_HOME))")
 
 ila_clear:
 	$(call remote,$(FPGA_RUNTIME),$(REMOTE_DIR),\
 		$(MAKE) -C env-scripts/fpga_diff $@ \
-		FPGA_BACKEND=$(FPGA_BACKEND) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
+		FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
 		NO_DIFF=$(NO_DIFF) FPGA_BIT_HOME="$(call abs_path,$(FPGA_BIT_HOME))")
 
 workload:
@@ -368,7 +377,7 @@ workload:
 	if [ "$(WORKLOAD_TYPE)" = "am" ]; then \
 		$(MAKE) -C $(WORKLOAD_HOME) $(TARGET) ARCH=$(AM_ARCH) CPPFLAGS="$(AM_CPPFLAGS)" -j$(JOBS) 2>&1 | tee $(WORKLOAD_LOG); \
 	else \
-		$(MAKE) -C $(WORKLOAD_HOME) $(TARGET) DEFAULT_DTB=$(basename $(WORKLOAD_DTB)) -j$(JOBS) 2>&1 | tee $(WORKLOAD_LOG); \
+		$(MAKE) -C $(WORKLOAD_HOME) $(TARGET) DEFAULT_DTB=$(basename $(WORKLOAD_DTB)) $(if $(strip $(DTS_ISA_CONFIG)),DTS_ISA_CONFIG=$(DTS_ISA_CONFIG),) -j$(JOBS) 2>&1 | tee $(WORKLOAD_LOG); \
 	fi
 	set -o pipefail; src="$(WORKLOAD_BIN)"; \
 	if [ -z "$$src" ] && [ "$(WORKLOAD_TYPE)" = "linux" ]; then src="$(WORKLOAD_LINUX_BIN)"; fi; \
@@ -381,7 +390,7 @@ workload:
 	if [ "$(WORKLOAD_TYPE)" = "linux" ]; then \
 		dtb="$(WORKLOAD_HOME)/build/linux-workloads/$(WORKLOAD_NAME)/dt/$(WORKLOAD_DTB)"; \
 		test -f "$$dtb" || { echo "ERROR: workload dtb not found: $$dtb"; exit 1; }; \
-		dd conv=notrunc bs=1024 seek=1536 if="$$dtb" of="$(WORKLOAD_OUT_BIN)" \
+		dd conv=notrunc bs=1024 seek=$(WORKLOAD_DTB_OFFSET_KB) if="$$dtb" of="$(WORKLOAD_OUT_BIN)" \
 			2>&1 | tee -a $(WORKLOAD_LOG); \
 	fi
 	set -o pipefail; $(MAKE) -C $(BIN2DDR_HOME) FPGA=1 2>&1 | tee -a $(WORKLOAD_LOG)
@@ -421,10 +430,10 @@ run_host:
 		test -n "$$host" || host=$$(find "$$fpga_bit_home" -type f -path "*/build/fpga-host" -print -quit); \
 		host_env=$$($(MAKE) -s -C env-scripts/fpga_diff \
 			$(if $(FPGA_RELAY),relay_host_env,host_env) \
-			FPGA_BACKEND=$(FPGA_BACKEND) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
+			FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
 			NO_DIFF=$(NO_DIFF) BIND_UART=$(BIND_UART) REMOTE_ENV="$(REMOTE_ENV)" \
-			FPGA_RUNTIME="$(if $(filter $(FPGA_HOST),$(FPGA_RUNTIME)),,$(FPGA_RUNTIME))" \
-			$(if $(FPGA_RELAY),XDMA_RELAY_BOARD="$(FPGA_HOST)") \
+			FPGA_RUNTIME="$(if $(filter $(FPGA_COMPUTE_HOST),$(FPGA_RUNTIME)),,$(FPGA_RUNTIME))" \
+			$(if $(FPGA_RELAY),FPGA_RELAY_BOARD="$(FPGA_HOST)") \
 			WORKLOAD="$$workload_txt") || exit $$?; \
 		eval "$$host_env"; \
 		trap "$${FPGA_HOST_CLEANUP_CMD:-:}" 0; \
@@ -433,7 +442,7 @@ run_host:
 	if [ "$(FPGA_KEEP_RUNTIME)" != 1 ]; then \
 		$(call remote,$(FPGA_RUNTIME),$(REMOTE_DIR),\
 			$(MAKE) -C env-scripts/fpga_diff runtime_stop \
-			FPGA_BACKEND=$(FPGA_BACKEND) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
+			FPGA_BACKEND=$(FPGA_BACKEND) DIFFTEST_HOSTIF=$(DIFFTEST_HOSTIF) CPU=$(CPU) SUFFIX="$(SUFFIX)" \
 			NO_DIFF=$(NO_DIFF)) || runtime_status=$$?; \
 	fi; \
 	((host_status == 0)) || exit $$host_status; \

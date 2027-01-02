@@ -68,9 +68,9 @@ The assembled firmware image contains:
 Offset        Component
 ──────────    ─────────────────
 0x0           GCPT bootloader
-+1536 KB      Device tree blob (.dtb)
 +1024 KB      OpenSBI (fw_jump)
-+2 MB         Linux kernel + initramfs
++2048 KB      Device tree blob (.dtb, 2 MiB)
++4 MB         Linux kernel + initramfs
 ```
 
 The assembly is performed by `workload-builder/scripts/build-firmware-linux.sh`.
@@ -100,10 +100,11 @@ Use one of these two policies:
 | Random-initialize DDR | Preferred for H2C FPGA runs and random-memory testing | `make run_host RANDOM_MEM=1 SEED=...` |
 | Pad the workload image | Use when random DDR initialization is intentionally disabled | Pad the `.bin` to cover every region Linux may read, then rebuild/regenerate the workload artifacts |
 
-## DTS Template: `xiangshan-fpga-AIA-mem16g.dts.in`
+## DTS Profile: `xiangshan-fpga-AIA-mem16g`
 
-For the current XiangShan FPGA flow, Linux workloads are built around
-`workload-builder/dts/xiangshan-fpga-AIA-mem16g.dts.in`.
+For the current XiangShan V2 FPGA flow, Linux device-tree templates are
+generated at build time by `workload-builder/dts/generate-nemu-board-dts.py`
+into `workload-builder/build/generated-dts/`.
 
 The top-level flow uses `xiangshan-fpga-AIA-mem16g.dtb` by default:
 
@@ -114,10 +115,12 @@ make workload xiangshan TARGET=linux/hello
 Internally, the flow:
 
 1. Builds the Linux workload with
-   `DEFAULT_DTB=xiangshan-fpga-AIA-mem16g`
+   `DEFAULT_DTB=xiangshan-fpga-AIA-mem16g` (and `DTS_ISA_CONFIG=kunminghu-v2`
+   for XiangShan non-AIA/QEMU DTS overrides)
 2. Generates the matching DTS and DTB
 3. Picks `workload-builder/build/linux-workloads/<workload>/dt/xiangshan-fpga-AIA-mem16g.dtb`
-4. Splices that DTB into the firmware image before running Bin2ddr
+4. Splices that DTB into the firmware image at `WORKLOAD_DTB_OFFSET_KB`
+   (`2048` KiB / 2 MiB by default) before running Bin2ddr
 
 The template is intentionally FPGA-specific:
 
@@ -158,7 +161,7 @@ chosen {
 - `bootargs` routes the Linux console through the SBI HVC path
 - `stdout-path` keeps UART16550 as the firmware console
 
-If the hardware wrapper changes, update the DTS template first, then rebuild the workload.
+If the hardware wrapper changes, update the DTS generator/profile in `workload-builder/dts/` first, then rebuild the workload.
 
 If needed, you can still override the default DTB filename:
 
@@ -166,9 +169,9 @@ If needed, you can still override the default DTB filename:
 make workload xiangshan TARGET=linux/hello WORKLOAD_DTB=xiangshan-fpga-noAIA.dtb
 ```
 
-The top-level Makefile removes the `.dtb` suffix and passes the same basename
-to workload-builder as `DEFAULT_DTB`, so the built DTS and the DTB spliced into
-the final image stay aligned.
+The top-level Makefile removes the `.dtb` suffix, passes the same basename
+to workload-builder as `DEFAULT_DTB`, and sets `DTS_ISA_CONFIG=kunminghu-v2`
+for XiangShan so generated no-AIA/QEMU device trees stay aligned with V2.
 
 ## NEMU and UART16550
 
